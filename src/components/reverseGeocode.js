@@ -1,95 +1,46 @@
 import * as Location from "expo-location";
-import { Platform } from "react-native";
+import { NativeModules, Platform } from "react-native";
 
-import { NAVER_MAP_CLIENT_ID } from "../config/naverMap";
-import { createCurrentLocationRequest } from "../utils/currentLocationRequest";
+import { createLocationPermissionError } from "../utils/locationError";
+import { getNativeAddress, isSamePlaceAddress } from "../utils/roadAddress";
 
+const LAST_KNOWN_MAX_AGE_MS = 60_000;
+const ACCURACY_FILTER_WINDOW_MS = 15_000;
+const MAX_SPIKE_ACCURACY_METERS = 50;
+const COARSE_ACCURACY_THRESHOLD_METERS = 500;
+const WATCH_DISTANCE_INTERVAL_METERS = 2;
+const WATCH_TIME_INTERVAL_MS = 1000;
 let permissionPromise = null;
-let naverGeocoderScriptPromise = null;
+let recentCoordinate = null;
 
-function loadNaverGeocoderScript() {
-  if (typeof document === "undefined") {
-    return Promise.reject(
-      new Error("웹 지도 환경을 찾을 수 없습니다."),
-    );
-  }
-
-  if (globalThis.naver?.maps?.Service) {
-    return Promise.resolve(globalThis.naver.maps);
-  }
-
-  if (!naverGeocoderScriptPromise) {
-    naverGeocoderScriptPromise = new Promise((resolve, reject) => {
-      const script = document.createElement("script");
-
-      script.async = true;
-      script.src =
-        "https://oapi.map.naver.com/openapi/v3/maps.js" +
-        `?ncpKeyId=${encodeURIComponent(NAVER_MAP_CLIENT_ID)}` +
-        "&submodules=geocoder";
-
-      script.onload = () => {
-        if (globalThis.naver?.maps?.Service) {
-          resolve(globalThis.naver.maps);
-          return;
-        }
-
-        reject(
-          new Error("네이버 지도 주소 변환 모듈을 초기화하지 못했습니다."),
-        );
-      };
-
-      script.onerror = () => {
-        reject(
-          new Error("네이버 지도 주소 변환 모듈을 불러오지 못했습니다."),
-        );
-      };
-
-      document.head.appendChild(script);
-    }).catch((error) => {
-      naverGeocoderScriptPromise = null;
-
-      throw error;
-    });
-  }
-
-  return naverGeocoderScriptPromise;
+function getPreferredLocationAccuracy() {
+  return Location.Accuracy?.Highest ?? Location.Accuracy?.High ?? Location.Accuracy?.Balanced;
 }
 
-export async function ensureForegroundLocationPermission() {
+async function resolveForegroundLocationPermission(shouldRequest = () => false) {
   if (Platform.OS === "web") {
     throw new Error(
-      "",
+      "웹 환경에서는 브라우저 위치 기능을 사용해주세요.",
     );
   }
 
-  if (!permissionPromise) {
-    permissionPromise = (async () => {
-      let permission =
-        await Location.getForegroundPermissionsAsync();
-
-      if (permission.status !== "granted") {
-        permission =
-          await Location.requestForegroundPermissionsAsync();
-      }
-
-      if (permission.status !== "granted") {
-        const error = new Error(
-          "위치 기능을 사용하려면 위치 권한이 필요합니다.",
-        );
-
-        error.code = "LOCATION_PERMISSION_DENIED";
-
-        throw error;
-      }
-
-      return true;
-    })().finally(() => {
+  let permission = await Location.getForegroundPermissionsAsync();
+  if (permission.status !== "granted" && permission.canAskAgain !== false && shouldRequest()) {
+    permissionPromise ??= Location.requestForegroundPermissionsAsync().finally(() => {
       permissionPromise = null;
     });
+    permission = await permissionPromise;
+  }
+  if (permission.status !== "granted") {
+    throw createLocationPermissionError();
   }
 
-  return permissionPromise;
+  return permission;
+}
+
+export async function ensureForegroundLocationPermission(shouldRequest = () => false) {
+  await resolveForegroundLocationPermission(shouldRequest);
+  return true;
 }
 
 function normalizeCoordinate({
@@ -121,188 +72,157 @@ function normalizeCoordinate({
   };
 }
 
-function cleanAddress(value) {
-  if (!value) {
-    return "";
-  }
-
-  return String(value)
-    .replace(/^대한민국\s*/, "")
-    .replace(/\s+/g, " ")
-    .trim();
+function getFreshRecentCoordinate() {
+  if (!recentCoordinate) return null;
+  return (Date.now() - recentCoordinate.timestamp) <= LAST_KNOWN_MAX_AGE_MS
+    ? recentCoordinate
+    : null;
 }
 
-function removeDuplicateParts(values) {
-  const result = [];
+function shouldIgnoreLowAccuracyFix(lastAcceptedFix, accuracy, now) {
+  if (!lastAcceptedFix || !Number.isFinite(accuracy) || accuracy <= 0) return false;
+  if (!Number.isFinite(lastAcceptedFix.accuracy) || lastAcceptedFix.accuracy <= 0) return false;
+  if ((now - lastAcceptedFix.timestamp) > ACCURACY_FILTER_WINDOW_MS) return false;
+  return accuracy > MAX_SPIKE_ACCURACY_METERS && accuracy > lastAcceptedFix.accuracy * 2;
+}
 
-  values
-    .filter(Boolean)
-    .map((value) =>
-      String(value).trim(),
-    )
-    .filter(Boolean)
-    .forEach((value) => {
-      if (!result.includes(value)) {
-        result.push(value);
+export function watchCurrentCoordinate(onCoordinate, onError, options = {}) {
+  const { onAccuracyStatus } = options ?? {};
+  let active = true;
+  let subscription;
+  let receivedAnyFix = false;
+  let receivedWatchFix = false;
+  let isCoarsePermission = false;
+  let lastAcceptedFix = null;
+  const reportError = error => {
+    if (active) onError(error);
+  };
+  const emitCoordinate = (position, source) => {
+    const coords = position?.coords ?? position ?? {};
+    const { latitude, longitude, accuracy } = coords;
+    if (!active || !Number.isFinite(latitude) || !Number.isFinite(longitude)) return false;
+    if (source === "cached" && receivedAnyFix) return false;
+    if (source === "current" && receivedWatchFix) return false;
+
+    const now = Date.now();
+    if (source !== "cached" && shouldIgnoreLowAccuracyFix(lastAcceptedFix, accuracy, now)) {
+      return false;
+    }
+
+    receivedAnyFix = true;
+    if (source === "watch") receivedWatchFix = true;
+    if (source !== "cached") {
+      lastAcceptedFix = {
+        accuracy: Number.isFinite(accuracy) && accuracy > 0 ? accuracy : null,
+        timestamp: now,
+      };
+      if (Number.isFinite(accuracy) && accuracy >= COARSE_ACCURACY_THRESHOLD_METERS) {
+        onAccuracyStatus?.("coarse");
+      } else if (!isCoarsePermission && Number.isFinite(accuracy) && accuracy > 0 && accuracy < 100) {
+        onAccuracyStatus?.("precise");
       }
-    });
+    }
 
-  return result;
-}
+    const coordinate = { latitude, longitude };
+    const timestamp = source === "cached"
+      ? (Number.isFinite(position?.timestamp) ? position.timestamp : now)
+      : now;
+    if (!recentCoordinate || timestamp >= recentCoordinate.timestamp) {
+      recentCoordinate = { ...coordinate, timestamp };
+    }
+    onCoordinate(coordinate);
+    return true;
+  };
 
-function buildRoadAddress(result) {
-  if (!result) {
-    return "";
-  }
+  async function start() {
+    const permission = await resolveForegroundLocationPermission(() => active);
+    if (!active) return;
 
-  // Administrative areas alone do not identify the address of the pin.
-  if (
-    !result.street &&
-    !result.streetNumber &&
-    !/\d/.test(`${result.name ?? ""} ${result.formattedAddress ?? ""}`)
-  ) {
-    return "";
-  }
+    isCoarsePermission = permission?.android?.accuracy === "coarse";
+    if (isCoarsePermission) {
+      onAccuracyStatus?.("coarse");
+    }
 
-  if (result.street) {
-    const address = cleanAddress(
-      removeDuplicateParts([
-        result.region,
-        result.city,
-        result.district,
-        result.subregion,
-        result.street,
-        result.streetNumber,
-      ]).join(" "),
-    );
+    const accuracy = getPreferredLocationAccuracy();
+    const lastKnownPromise = typeof Location.getLastKnownPositionAsync === "function"
+      ? Location.getLastKnownPositionAsync({ maxAge: LAST_KNOWN_MAX_AGE_MS })
+        .then(position => {
+          if (!active || receivedAnyFix) return position;
+          const hasPosition = position
+            && Number.isFinite(position?.coords?.latitude)
+            && Number.isFinite(position?.coords?.longitude);
+          if (!hasPosition) return null;
+          const recent = getFreshRecentCoordinate();
+          if (!recent || !Number.isFinite(position.timestamp) || position.timestamp >= recent.timestamp) {
+            emitCoordinate(position, "cached");
+          } else {
+            emitCoordinate(recent, "cached");
+          }
+          return position;
+        })
+        .catch(() => null)
+      : Promise.resolve(null);
 
-    if (address) {
-      return address;
+    if (typeof Location.getCurrentPositionAsync === "function") {
+      Location.getCurrentPositionAsync({
+        accuracy,
+        mayShowUserSettingsDialog: false,
+      })
+        .then(position => {
+          if (position) emitCoordinate(position, "current");
+        })
+        .catch(() => null);
+    }
+
+    subscription = await Location.watchPositionAsync({
+      accuracy,
+      distanceInterval: WATCH_DISTANCE_INTERVAL_METERS,
+      timeInterval: WATCH_TIME_INTERVAL_MS,
+    }, position => {
+      emitCoordinate(position, "watch");
+    }, message => reportError(new Error(message)));
+
+    if (!active) {
+      subscription.remove();
+      return;
+    }
+
+    await lastKnownPromise;
+    if (active && !receivedAnyFix) {
+      const recent = getFreshRecentCoordinate();
+      if (recent) emitCoordinate(recent, "cached");
     }
   }
 
-  const formattedAddress = cleanAddress(
-    result.formattedAddress,
-  );
+  start().catch(reportError);
+  return () => {
+    active = false;
+    subscription?.remove();
+  };
+}
 
-  if (formattedAddress) {
-    return formattedAddress;
+const SAME_POINT_PARCEL_MAX_DISTANCE_METERS = 15;
+
+function getCoordinateDistanceMeters(fromLat, fromLng, toLat, toLng) {
+  if (
+    !Number.isFinite(fromLat) ||
+    !Number.isFinite(fromLng) ||
+    !Number.isFinite(toLat) ||
+    !Number.isFinite(toLng)
+  ) {
+    return Infinity;
   }
-
-  return cleanAddress(
-    removeDuplicateParts([
-      result.region,
-      result.city,
-      result.district,
-      result.subregion,
-      result.street,
-      result.streetNumber,
-      result.name,
-    ]).join(" "),
-  );
+  if (fromLat === toLat && fromLng === toLng) return 0;
+  const toRadians = (degree) => (degree * Math.PI) / 180;
+  const latDelta = toRadians(toLat - fromLat);
+  const lngDelta = toRadians(toLng - fromLng);
+  const a =
+    Math.sin(latDelta / 2) ** 2 +
+    Math.cos(toRadians(fromLat)) *
+      Math.cos(toRadians(toLat)) *
+      Math.sin(lngDelta / 2) ** 2;
+  return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
-
-function buildNaverRoadAddress(address) {
-  return cleanAddress(
-    address?.roadAddress ||
-      address?.jibunAddress ||
-      "",
-  );
-}
-
-async function reverseGeocodeOnWeb(coordinate) {
-  const maps = await loadNaverGeocoderScript();
-
-  return new Promise((resolve, reject) => {
-    maps.Service.reverseGeocode(
-      {
-        coords: new maps.LatLng(
-          coordinate.latitude,
-          coordinate.longitude,
-        ),
-        orders: [
-          maps.Service.OrderType?.ROAD_ADDR ?? "roadaddr",
-          maps.Service.OrderType?.ADDR ?? "addr",
-        ].join(","),
-      },
-      (status, response) => {
-        if (
-          status !== maps.Service.Status.OK
-        ) {
-          reject(
-            new Error("선택한 위치의 주소를 찾지 못했습니다."),
-          );
-
-          return;
-        }
-
-        const address =
-          response?.v2?.address ?? null;
-        const roadAddress =
-          buildNaverRoadAddress(
-            address,
-          );
-
-        if (!roadAddress) {
-          reject(
-            new Error("선택한 위치의 주소 정보가 없습니다."),
-          );
-
-          return;
-        }
-
-        resolve({
-          address: roadAddress,
-          roadAddress,
-          latitude: coordinate.latitude,
-          longitude: coordinate.longitude,
-          name: address?.roadAddress || address?.jibunAddress || "",
-          raw: response,
-        });
-      },
-    );
-  });
-}
-
-async function fetchCurrentCoordinate() {
-  await ensureForegroundLocationPermission();
-
-  // The device's cached position is optional; a cache/bridge failure must not
-  // prevent the fresh-position lookup below.
-  let lastKnownPosition = null;
-  try {
-    lastKnownPosition = await Location.getLastKnownPositionAsync({
-      maxAge: 60 * 1000,
-      requiredAccuracy: 200,
-    });
-  } catch {
-    // Continue with a fresh location instead of repeatedly retrying this cache.
-  }
-
-  if (lastKnownPosition?.coords) {
-    return normalizeCoordinate({
-      latitude:
-        lastKnownPosition.coords.latitude,
-      longitude:
-        lastKnownPosition.coords.longitude,
-    });
-  }
-
-  const position =
-    await Location.getCurrentPositionAsync({
-      accuracy:
-        Location.Accuracy.Balanced,
-    });
-
-  return normalizeCoordinate({
-    latitude: position?.coords?.latitude,
-    longitude: position?.coords?.longitude,
-  });
-}
-
-const currentLocation = createCurrentLocationRequest(fetchCurrentCoordinate);
-export const getCurrentCoordinate = currentLocation.getCoordinate;
-export const getCachedCurrentCoordinate = currentLocation.getCachedCoordinate;
 
 export async function reverseGeocode({
   latitude,
@@ -314,42 +234,41 @@ export async function reverseGeocode({
       longitude,
     });
 
-  if (Platform.OS === "web") {
-    return reverseGeocodeOnWeb(
-      coordinate,
-    );
+  const koreanGeocoder = NativeModules?.OnetaGeocoder;
+  let results;
+  if (Platform.OS === "android" && koreanGeocoder) {
+    results = await koreanGeocoder.reverseGeocode(coordinate.latitude, coordinate.longitude);
+  } else {
+    if (Platform.OS === "android") await ensureForegroundLocationPermission();
+    results = await Location.reverseGeocodeAsync(coordinate);
   }
 
-  await ensureForegroundLocationPermission();
+  const addresses = (results ?? []).map((raw) => ({ ...getNativeAddress(raw), raw }));
+  const result = addresses.find(({ roadAddress }) => roadAddress)
+    ?? addresses.find(({ jibunAddress }) => jibunAddress);
+  if (!result) throw new Error("선택한 위치의 주소 정보가 없습니다.");
 
-  const results =
-    await Location.reverseGeocodeAsync(
-      coordinate,
-    );
-
-  const result = results?.[0];
-
-  if (!result) {
-    throw new Error(
-      "선택한 위치의 주소를 찾지 못했습니다.",
-    );
-  }
-
-  const roadAddress =
-    buildRoadAddress(result);
-
-  if (!roadAddress) {
-    throw new Error(
-      "선택한 위치의 주소 정보가 없습니다.",
-    );
-  }
-
+  const address = result.roadAddress || result.jibunAddress;
+  const { latitude: addressLatitude, longitude: addressLongitude } = result.raw;
+  // Combine parcel records that the geocoder locates at the same building point (within 15m).
+  const matchingParcels = !result.jibunAddress && Number.isFinite(addressLatitude) && Number.isFinite(addressLongitude)
+    ? addresses.filter(candidate => candidate.jibunAddress
+      && getCoordinateDistanceMeters(
+        addressLatitude,
+        addressLongitude,
+        candidate.raw.latitude,
+        candidate.raw.longitude,
+      ) <= SAME_POINT_PARCEL_MAX_DISTANCE_METERS)
+    : [];
+  const samePointParcel = matchingParcels[0]?.jibunAddress;
+  const uniqueParcel = matchingParcels.every(candidate => isSamePlaceAddress(samePointParcel, candidate.jibunAddress))
+    ? samePointParcel
+    : undefined;
   return {
-    address: roadAddress,
-    roadAddress,
-    latitude: coordinate.latitude,
-    longitude: coordinate.longitude,
-    name: result.name ?? "",
-    raw: result,
+    ...result,
+    ...coordinate,
+    address,
+    jibunAddress: result.jibunAddress || uniqueParcel || "",
+    name: address,
   };
 }

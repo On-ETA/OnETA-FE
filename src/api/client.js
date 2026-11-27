@@ -31,8 +31,12 @@ export async function parseJsonSafely(response) {
 }
 
 export function createApiError(response, data, fallbackMessage) {
+  const apiMessage =
+    typeof data?.message === "string" && data.message.trim()
+      ? data.message.trim()
+      : null;
   const message =
-    data?.message ??
+    apiMessage ??
     (response.status >= 500
       ? "서버 에러가 발생했습니다. 잠시 후 다시 시도해 주세요."
       : fallbackMessage);
@@ -122,6 +126,7 @@ export async function requestJson(options) {
 
   const requestSignal = createRequestSignal({ signal, timeoutMs });
   let response;
+  let data;
 
   try {
     response = await fetch(requestUrl, {
@@ -130,9 +135,17 @@ export async function requestJson(options) {
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: requestSignal.signal ?? signal,
     });
+    data = await parseJsonSafely(response);
   } catch (error) {
-    if (error?.name === "AbortError") {
-      if (signal?.aborted) throw error;
+    if (signal?.aborted) {
+      if (error?.name === "AbortError") throw error;
+      const abortError = new Error("Request aborted");
+      abortError.name = "AbortError";
+      abortError.cause = error;
+      throw abortError;
+    }
+
+    if (error?.name === "AbortError" || requestSignal.signal?.aborted) {
       throw new Error(timeoutMessage);
     }
 
@@ -140,8 +153,6 @@ export async function requestJson(options) {
   } finally {
     requestSignal.clear?.();
   }
-
-  const data = await parseJsonSafely(response);
 
   if (!response.ok) {
     throw createApiError(response, data, errorMessage);

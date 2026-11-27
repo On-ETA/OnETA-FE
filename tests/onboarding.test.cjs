@@ -11,7 +11,7 @@ function loadLinking() {
   });
   const exports = {};
   vm.runInNewContext(code, { exports, require: name => name === "@react-navigation/native"
-    ? { getStateFromPath: (path, options) => ({ path, options }) }
+    ? { getStateFromPath: (path, options) => ({ path, options }), getPathFromState: (state) => state.path }
     : { routes: { welcome: "Welcome", login: "Login", home: "Home", signup: "Signup", oauthCallback: "OAuthCallback", privacyPolicy: "PrivacyPolicy", deleteAccount: "DeleteAccount" } },
   });
   return exports;
@@ -166,10 +166,10 @@ test("first launch advances through all three introductions and only then rememb
   assert.equal(returned.props.step, 0);
   returned.props.onNextPress();
   find(app.render(), "OnboardingIntroScreen").props.onNextPress();
-  const schedule = find(app.render(), "OnboardingIntroScreen");
-  assert.equal(schedule.props.step, 2);
+  const firstLast = find(app.render(), "OnboardingIntroScreen");
+  assert.equal(firstLast.props.step, 2);
   assert.deepEqual(app.writes, []);
-  schedule.props.onBackPress();
+  firstLast.props.onBackPress();
   const previous = find(app.render(), "OnboardingIntroScreen");
   assert.equal(previous.props.step, 1);
   previous.props.onNextPress();
@@ -228,6 +228,16 @@ test("root URLs follow the startup destination while explicit authentication lin
       assert.equal(state.options, options);
     }
   }
+});
+
+test("deep linking strips credentials without altering OAuth codes or other query parameters", () => {
+  const linking = loadLinking().createAppLinking("Login");
+  const path = "/signup/consent?tempId=12&password=synthetic&pa%73sword=duplicate&accessToken=access&refreshToken=refresh&signupTokens=tokens&email=qa%40example.invalid#terms";
+  const expected = "/signup/consent?tempId=12&email=qa%40example.invalid#terms";
+  assert.equal(linking.getStateFromPath(path).path, expected);
+  assert.equal(linking.getPathFromState({ path }), expected);
+  assert.equal(linking.getPathFromState({ path: "/home?accessToken=token" }), "/home");
+  assert.equal(linking.getStateFromPath("/oauth/callback?code=token%3D%3D").path, "/oauth/callback?code=token%3D%3D");
 });
 
 test("public privacy links bypass authentication and onboarding on first visit", async () => {
@@ -341,9 +351,9 @@ test("all introduction pages use the shared transition, matching progress and wo
     },
     "expo-status-bar": { StatusBar: "StatusBar" },
     "react-native-safe-area-context": { SafeAreaView: "SafeAreaView", useSafeAreaInsets: () => ({ top: 24, bottom: 24 }) },
-    "./온보딩_1.svg": "RoutePreview",
-    "./온보딩_2.svg": "DeparturePreview",
-    "./온보딩_3.svg": "SchedulePreview",
+    "./first-last-preview.svg": "RoutePreview",
+    "./depot-departure-preview.svg": "DeparturePreview",
+    "./schedule-preview.svg": "SchedulePreview",
     "../../components/ScreenTransition": { ScreenTransition: "ScreenTransition" },
     "../../hooks/useAndroidBackPress": { useAndroidBackPress: (handler, enabled) => { backHandler = enabled ? handler : null; } },
     "../../theme": { colors: {}, layout: {} },
@@ -355,8 +365,13 @@ test("all introduction pages use the shared transition, matching progress and wo
   const exports = {};
   vm.runInNewContext(code, { exports, require: name => mocks[name] });
   let nextCount = 0, backCount = 0;
-  const previews = ["RoutePreview", "DeparturePreview", "SchedulePreview"];
-  const titles = ["첫차 막차 걱정 마세요", "버스 출발 시 알려드려요", "늦을까 시계 확인은 그만"];
+  const previews = ["SchedulePreview", "DeparturePreview", "RoutePreview"];
+  const titles = ["늦을까 시계 확인은 그만", "버스 출발 시 알려드려요", "첫차 막차 걱정 마세요"];
+  const descriptions = [
+    "반복되는 나만의 일정을 등록하면\n출발 적정 시간에 알림을 받아요",
+    "자주 타는 버스가 차고지를 출발하면\n바로 1회 알림을 받아요",
+    "첫차부터 막차까지, 필요한 시간에\n경로 맞춤 알림을 받아요",
+  ];
   for (const step of [0, 1, 2]) {
     const tree = exports.OnboardingIntroScreen({ step, onNextPress: () => nextCount++, onBackPress: () => backCount++ });
     const transition = find(tree, "ScreenTransition");
@@ -365,6 +380,7 @@ test("all introduction pages use the shared transition, matching progress and wo
     assert.equal(transition.props.duration, 234);
     assert.ok(find(tree, previews[step]));
     assert.equal(find(tree, "Text").children[0], titles[step]);
+    assert.equal(findAll(tree, "Text")[1].children[0], descriptions[step]);
     assert.equal(find(find(tree, "Pressable"), "Text").children[0], step === 2 ? "온에타 시작하기" : "다음");
     find(tree, "Pressable").props.onPress();
     if (step) assert.equal(backHandler(), true);

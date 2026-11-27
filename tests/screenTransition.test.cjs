@@ -109,12 +109,12 @@ function horizontalStart(tree) {
   return tree.props.children[0].props.style[1].transform[0].translateX.outputRange[0];
 }
 
-test('home tab content moves left for first-last to custom alarms and right for the reverse switch', async () => {
+test('home tab content moves left for custom alarms to first-last and right for the reverse switch', async () => {
   const f = fixture();
-  f.render({ transitionKey: 'firstLast', direction: 'backward', animateOnMount: false });
-  const next = f.render({ transitionKey: 'customAlarm', direction: 'forward', animateOnMount: false });
+  f.render({ transitionKey: 'customAlarm', direction: 'backward', animateOnMount: false });
+  const next = f.render({ transitionKey: 'firstLast', direction: 'forward', animateOnMount: false });
   await settle(); assert.ok(horizontalStart(next) > 0);
-  const back = f.render({ transitionKey: 'firstLast', direction: 'backward', animateOnMount: false });
+  const back = f.render({ transitionKey: 'customAlarm', direction: 'backward', animateOnMount: false });
   await settle(); assert.ok(horizontalStart(back) < 0);
   assert.equal(f.starts.length, 2);
 });
@@ -143,6 +143,39 @@ test('internal next steps slide left and returning to a shallower screen slides 
 });
 
 
+test('home tab labels appear in order with custom alarms selected by default', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/components/HomeTopSection.js'), 'utf8');
+  const { code } = babel.transformSync(source, {
+    configFile: false, babelrc: false,
+    plugins: ['@babel/plugin-transform-react-jsx', '@babel/plugin-transform-modules-commonjs'],
+  });
+  const exports = {};
+  const mocks = {
+    react: { createElement: (type, props, ...children) => ({ type, props, children }) },
+    'react-native': { Pressable: 'tab', View: 'view', Text: 'text', StyleSheet: { create: styles => styles } },
+    '../theme': { colors: {}, layout: {}, typography: {} },
+  };
+  vm.runInNewContext(code, { exports, require: name => mocks[name] ?? {} });
+
+  function findTabs(tree) {
+    if (!tree) return [];
+    if (Array.isArray(tree)) return tree.flatMap(findTabs);
+    if (tree.type === 'tab') return [tree];
+    return (tree.children ?? []).flatMap(findTabs);
+  }
+
+  const selected = [];
+  const tabProps = { showAddress: false, onTabPress: key => selected.push(key) };
+  const tabs = findTabs(exports.HomeTopSection(tabProps));
+  assert.equal(tabs.length, 2);
+  assert.deepEqual(tabs.map(tab => tab.children[0].children[0]), ['맞춤 알림', '첫막차']);
+  assert.deepEqual(tabs.map(tab => tab.props.accessibilityState.selected), [true, false]);
+  tabs.forEach(tab => tab.props.onPress());
+  assert.deepEqual(selected, ['customAlarm', 'firstLast']);
+  const firstLastTabs = findTabs(exports.HomeTopSection({ ...tabProps, activeTab: 'firstLast' }));
+  assert.deepEqual(firstLastTabs.map(tab => tab.props.accessibilityState.selected), [false, true]);
+});
+
 test('home header and tab buttons stay outside the animated content on both home tabs', () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/screens/HomeScreen.js'), 'utf8');
   const ast = babel.parseSync(source, { configFile: false, babelrc: false, parserOpts: { plugins: ['jsx'] } });
@@ -156,12 +189,12 @@ test('home header and tab buttons stay outside the animated content on both home
     React: { memo: component => component, createElement: (type, props, ...children) => ({ type, props: { ...props, children } }) },
     HomeTopSection: 'header', ScreenTransition: 'transition', CustomAlarmScreen: 'customAlarm', FirstLastRouteScreen: 'firstLast',
   });
-  for (const activeHomeTab of ['firstLast', 'customAlarm']) {
+  for (const activeHomeTab of ['customAlarm', 'firstLast']) {
     const tree = exports.HomeDashboard({ activeHomeTab });
     const [header, content] = tree.props.children;
     assert.equal(header.type, 'header'); assert.equal(header.props.activeTab, activeHomeTab);
     assert.equal(content.type, 'transition'); assert.equal(content.props.children[0].type, activeHomeTab);
-    assert.equal(content.props.direction, activeHomeTab === 'customAlarm' ? 'forward' : 'backward');
+    assert.equal(content.props.direction, activeHomeTab === 'firstLast' ? 'forward' : 'backward');
   }
 });
 

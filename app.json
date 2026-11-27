@@ -2,6 +2,7 @@
   "expo": {
     "name": "oneta",
     "slug": "oneta",
+    "owner": "auddls",
     "scheme": "oneta",
     "icon": "./assets/images/pabicon.png",
     "version": "1.0.0",
@@ -21,13 +22,26 @@
       "permissions": [
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.ACCESS_COARSE_LOCATION",
-        "android.permission.POST_NOTIFICATIONS"
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.VIBRATE",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "android.permission.WAKE_LOCK"
       ],
       "googleServicesFile": "./google-services.json"
     },
     "ios": {
+      "bundleIdentifier": "com.oneta.app",
+      "googleServicesFile": "./GoogleService-Info.plist",
       "supportsTablet": false,
       "infoPlist": {
+        "CFBundleDevelopmentRegion": "ko",
+        "CFBundleLocalizations": [
+          "ko"
+        ],
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSLocationWhenInUseUsageDescription": "경로 설정 지도에서 현재 위치 사용을 켜면 현재 위치를 표시하고 지도가 현재 위치를 따라가도록 위치를 사용합니다.",
+        "NSUserNotificationsUsageDescription": "버스 출발·도착 알림과 지속 알람을 전달하기 위해 알림 권한을 사용합니다.",
         "UIBackgroundModes": [
           "remote-notification"
         ]
@@ -45,13 +59,14 @@
       ],
       "@react-native-firebase/app",
       "@react-native-firebase/messaging",
+      "./plugins/withOnetaIosAlarm.cjs",
       [
         "expo-build-properties",
         {
           "android": {
             "enableMinifyInReleaseBuilds": true,
             "enableShrinkResourcesInReleaseBuilds": true,
-            "extraProguardRules": "-keep interface expo.modules.kotlin.records.Record\n-keep @interface expo.modules.kotlin.records.Field { *; }",
+            "extraProguardRules": "-keep interface expo.modules.kotlin.records.Record\n-keep @interface expo.modules.kotlin.records.Field { *; }\n-keep class com.oneta.app.OnetaAlarm** { *; }\n-keep class com.oneta.app.OnetaGeocoder** { *; }",
             "extraMavenRepos": [
               "https://repository.map.naver.com/archive/maven"
             ]
@@ -64,7 +79,7 @@
     ],
     "extra": {
       "eas": {
-        "projectId": "7248a197-0699-4d0f-993b-c8a50cd0bbce"
+        "projectId": "399a354e-2cfc-4131-b491-b83a094c4fa3"
       }
     }
   }

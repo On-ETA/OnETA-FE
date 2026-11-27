@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { getNotices } from "../api/mypage/notice";
 import { AppScreen, Header } from "../components";
@@ -25,6 +25,7 @@ export function NoticesScreen({
 
   useEffect(() => {
     let isActive = true;
+    const controller = new AbortController();
 
     if (notices) {
       setNoticeItems(notices);
@@ -32,6 +33,7 @@ export function NoticesScreen({
       setErrorMessage("");
       return () => {
         isActive = false;
+        controller.abort();
       };
     }
 
@@ -40,20 +42,20 @@ export function NoticesScreen({
       setErrorMessage("");
 
       try {
-        const data = await getNotices();
+        const data = await getNotices({ signal: controller.signal });
 
         if (isActive) {
           setNoticeItems(data);
         }
       } catch (error) {
-        if (isActive) {
+        if (isActive && !controller.signal.aborted) {
           setNoticeItems(DEFAULT_NOTICE_ITEMS);
           setErrorMessage(
             error?.message ?? "공지사항 목록을 불러오지 못했습니다.",
           );
         }
       } finally {
-        if (isActive) {
+        if (isActive && !controller.signal.aborted) {
           setIsLoading(false);
         }
       }
@@ -63,6 +65,7 @@ export function NoticesScreen({
 
     return () => {
       isActive = false;
+      controller.abort();
     };
   }, [notices]);
 
@@ -71,7 +74,10 @@ export function NoticesScreen({
       <View style={styles.container}>
         <Header topSpacerStyle={{ height: 0 }} type="back" title="공지사항" onBackPress={onBackPress} />
 
-        <View style={styles.list}>
+        <ScrollView
+          contentContainerStyle={styles.list}
+          showsVerticalScrollIndicator
+        >
           {isLoading ? (
             <Text style={styles.stateText}>공지사항을 불러오는 중입니다.</Text>
           ) : errorMessage ? (
@@ -93,7 +99,7 @@ export function NoticesScreen({
               </Pressable>
             ))
           )}
-        </View>
+        </ScrollView>
       </View>
     </AppScreen>
   );
@@ -137,16 +143,6 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   metaText: {
-    fontFamily: "SUIT",
-    fontSize: 12,
-    fontStyle: "normal",
-    fontWeight: "500",
-    lineHeight: 19.2,
-    letterSpacing: -0.12,
-    color: colors.gray06,
-    textAlign: "center",
-  },
-  metaDivider: {
     fontFamily: "SUIT",
     fontSize: 12,
     fontStyle: "normal",

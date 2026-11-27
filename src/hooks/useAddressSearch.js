@@ -3,7 +3,7 @@ import { searchAddresses } from "../api/address/search";
 import { createThrottledTask } from "../utils/throttledTask";
 import { isSearchKeywordReady } from "../utils/searchKeyword";
 
-export function useAddressSearch({ keyword, enabled = true, fallbackToRoadAddress = false }) {
+export function useAddressSearch({ keyword, enabled = true }) {
   const [results, setResults] = useState([]);
   const [isSearching, setIsSearching] = useState(false);
   const [error, setError] = useState("");
@@ -25,7 +25,7 @@ export function useAddressSearch({ keyword, enabled = true, fallbackToRoadAddres
     scheduler.current.schedule(async () => {
       if (controller.signal.aborted) return;
       try {
-        const found = await searchAddresses({ keyword: trimmedKeyword, fallbackToRoadAddress, signal: controller.signal });
+        const found = await searchAddresses({ keyword: trimmedKeyword, signal: controller.signal });
         if (!controller.signal.aborted) setResults(found);
       } catch (failure) {
         if (!controller.signal.aborted && failure?.name !== "AbortError") {
@@ -36,7 +36,7 @@ export function useAddressSearch({ keyword, enabled = true, fallbackToRoadAddres
       }
     }, () => isSearchKeywordReady(trimmedKeyword));
     return () => controller.abort();
-  }, [enabled, trimmedKeyword, fallbackToRoadAddress]);
+  }, [enabled, trimmedKeyword]);
 
   return { results, isSearching, error };
 }

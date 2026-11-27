@@ -90,3 +90,26 @@ test('custom alarms display cached cards before effects and retain them while en
   assert.equal(visible.length, 2); assert.equal(visible[0].props.alarm, garage[0]);
   assert.equal(visible[1].props.alarm, schedules[0]);
 });
+
+test('first entry shows loading immediately and each alarm section displays its own response', async () => {
+  const f = fixture('src/screens/home/custom-alarm/CustomAlarmScreen.js', {
+    '../../../api/homeCache': {
+      homeCacheKeys: { depotNotifications: 'depot', scheduleNotifications: 'schedule' },
+      readHomeCache: (_, fallback) => fallback,
+    },
+    '../../../api/notifications/depot': { getMyDepotNotifications: async () => [{ userBusId: 1 }] },
+    '../../../api/notifications/arrival': { getArrivalNotifications: async () => { throw new Error('일정 알림 조회 실패'); } },
+    '../../../notifications/events': { FCM_NOTIFICATION_TYPES: {}, subscribeNotifications: () => () => {} },
+    '../../../theme': { colors: {}, typography: {} },
+  });
+  const notices = tree => nodes(tree, node => typeof node.props?.text === 'string').map(node => node.props.text);
+  const skeletons = tree => nodes(tree, node => typeof node.type === 'function' && node.type.name.endsWith('SkeletonList')).map(node => node.type.name);
+  assert.deepEqual(skeletons(f.render()), ['GarageAlarmSkeletonList', 'ScheduleAlarmSkeletonList']);
+
+  f.flush();
+  await new Promise(setImmediate);
+  const screen = f.render();
+  assert.deepEqual(skeletons(screen), []);
+  assert.equal(nodes(screen, node => node.props?.alarm?.userBusId === 1).length, 1);
+  assert.deepEqual(notices(screen), ['일정 알림 조회 실패']);
+});

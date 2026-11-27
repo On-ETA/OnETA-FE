@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { patchSource, androidFile, iosHeader, iosFile } = require('../scripts/patch-naver-map-loaded.cjs');
+const { patchSource, androidFile, iosHeader, iosFile, iosPodspec } = require('../scripts/patch-naver-map-loaded.cjs');
 
 test('Android initialization callback waits for actual SDK map loading', () => {
   const source = `      reactContext.emitEvent(reactTag) { surfaceId, reactTag ->
@@ -26,6 +26,12 @@ test('iOS uses the load delegate and only notifies once when loaded', () => {
   assert.match(patched, /if \(self.mapView.loaded\) \[self notifyMapLoaded\]/);
   assert.equal(patchSource(iosFile, patched), patched);
   assert.equal(patchSource(iosHeader, header), header);
+});
+
+test('iOS map bridge explicitly links the geometry framework', () => {
+  const patched = patchSource(iosPodspec, '  s.dependency "NMapsMap", "3.23.2"');
+  assert.equal(patched, '  s.dependency "NMapsMap", "3.23.2"\n  s.frameworks = "NMapsGeometry"');
+  assert.equal(patchSource(iosPodspec, patched), patched);
 });
 
 test('unexpected native source is rejected rather than silently skipping the fix', () => {

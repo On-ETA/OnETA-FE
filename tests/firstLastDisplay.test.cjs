@@ -98,11 +98,27 @@ function homeFixture({ first = true, last = true, time = '2026-10-11T13:00:00' }
   };
 }
 
-test('home starts with the sole alarm, keeps manual switches until noon/midnight and then applies the time default', () => {
+function openFirstLast(fixture) {
+  fixture.render().onHomeTabPress('firstLast');
+  const dashboard = fixture.render();
+  fixture.flush();
+  return dashboard;
+}
+
+test('home opens custom alarms first and switches to first-last when selected', () => {
+  const f = homeFixture();
+  const dashboard = f.render();
+  assert.equal(dashboard.activeHomeTab, 'customAlarm');
+  assert.equal(openFirstLast(f).activeHomeTab, 'firstLast');
+  f.render().onHomeTabPress('customAlarm');
+  assert.equal(f.render().activeHomeTab, 'customAlarm');
+});
+
+test('the first-last tab starts with the sole alarm, keeps manual switches until noon/midnight and then applies the time default', () => {
   const onlyLast = homeFixture({ first: false, time: '2026-10-11T08:00:00' });
-  assert.equal(onlyLast.render().activeFirstLastScheduleType, types.last);
+  assert.equal(openFirstLast(onlyLast).activeFirstLastScheduleType, types.last);
   const both = homeFixture();
-  assert.equal(both.render().activeFirstLastScheduleType, types.last); both.flush();
+  assert.equal(openFirstLast(both).activeFirstLastScheduleType, types.last);
   both.render().onFirstLastScheduleTypeChange(types.first); both.render(); both.flush();
   assert.equal(both.render().activeFirstLastScheduleType, types.first);
   both.setTime('2026-10-12T00:00:00'); both.render(); both.flush();
@@ -112,7 +128,7 @@ test('home starts with the sole alarm, keeps manual switches until noon/midnight
 });
 
 test('removing both alarms through refresh falls back to the current time instead of retaining a manual choice', async () => {
-  const f = homeFixture(); f.render(); f.flush();
+  const f = homeFixture(); openFirstLast(f);
   f.render().onFirstLastScheduleTypeChange(types.first); f.render(); f.flush();
   await f.refresh(); f.render(); f.flush();
   const dashboard = f.render();

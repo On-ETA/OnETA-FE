@@ -4,7 +4,7 @@ import { ScreenTransition } from "../../../components/ScreenTransition";
 import { useAndroidBackPress } from "../../../hooks/useAndroidBackPress";
 import { RouteSearchLoadingScreen } from "../../../components/RouteSearchLoadingScreen";
 import { DelayedLoading } from "../../../components/DelayedLoading";
-﻿import React, {
+import React, {
   useEffect,
   useMemo,
   useRef,
@@ -12,6 +12,7 @@ import { DelayedLoading } from "../../../components/DelayedLoading";
 } from "react";
 import {
   Animated,
+  AppState,
   Alert,
   Modal,
   PanResponder,
@@ -25,10 +26,10 @@ import {
   View,
 } from "react-native";
 import Svg, { Path } from "react-native-svg";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import RouteBackIcon from "../../../../assets/images/L.svg";
 import RouteArrowIcon from "../../../../assets/images/R_g.svg";
 import RouteClearIcon from "../../../../assets/images/x.svg";
-import BigBusAsset from "../../../../assets/images/bigbus.svg";
 
 import { searchAddresses } from "../../../api/address/search";
 import { saveArrivalNotification } from "../../../api/notifications/arrival";
@@ -36,23 +37,25 @@ import {
   searchFirstLastTransitRoutes,
   searchTransitRoutes,
 } from "../../../api/transit/routes";
-import { Header } from "../../../components";
+import { Header, LocationToggleButton } from "../../../components";
 import { NaverMapView, preloadNaverMap } from "../../../components/NaverMapView";
 import { MapLoadingOverlay } from "../../../components/MapLoadingOverlay";
 import { NAVER_MAP_DEFAULT_CENTER } from "../../../config/naverMap";
+import { flushCachedMapCenter, loadCachedMapCenter, readCachedMapCenter, rememberMapCenter } from "../../../utils/mapCenterCache";
 import { getLocationErrorMessage } from "../../../utils/locationError";
-import { RouteTimeline } from "../../../components/RouteTimeline";
 import {
-  getCurrentCoordinate,
-  getCachedCurrentCoordinate,
-  reverseGeocode,
-} from "../../../components/reverseGeocode";
+  normalizePlaceAddress,
+  parseKoreanAddress,
+} from "../../../utils/roadAddress";
+import { RouteTimeline } from "../../../components/RouteTimeline";
+import { reverseGeocode, watchCurrentCoordinate } from "../../../components/reverseGeocode";
 import { AddressManagementScreen } from "../../AddressManagementScreen";
 import { colors, layout, typography } from "../../../theme";
 import { blurActiveElement } from "../../../utils/accessibility";
 import { normalizeTimelineSegments } from "../../../utils/routeSegments";
 import { getRouteSetupPlaces } from "../../../utils/routeSetupPlaces";
 import { getArrivalNotificationPatch } from "../../../utils/arrivalNotificationPatch";
+import { getDefaultReminderOffsets } from "../../../notifications/alarmMode";
 import {
   formatSeoulTime,
   parseEstimatedDepartureAt,
@@ -63,6 +66,7 @@ const DEFAULT_TIME = {
   hour: "01",
   minute: "00",
 };
+const LOCATION_CONSENT_KEY = "oneta.mapLocationConsent.v1";
 
 const TIME_PICKER_ITEM_HEIGHT = 58;
 const TIME_PICKER_VISIBLE_ITEMS = 3;
@@ -276,6 +280,20 @@ function getRoutePlaceText(place) {
   return createRoutePlace(place).label;
 }
 
+async function lookupPinAddress(coordinate) {
+  let timer;
+  try {
+    return await Promise.race([
+      reverseGeocode(coordinate),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("주소 조회 시간이 초과되었습니다.")), 10000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function getRoutePlaceAddress(place) {
   const routePlace =
     createRoutePlace(place);
@@ -295,19 +313,24 @@ function getMapCenterFromPlaces(origin, destination, activePlaceType) {
 
 function getMapCenterFromPlace(place) {
   const routePlace = createRoutePlace(place);
-  const latitude = Number(routePlace.y ?? routePlace.latitude ?? routePlace.lat);
-  const longitude = Number(
+  return getMapCoordinate(
+    routePlace.y ?? routePlace.latitude ?? routePlace.lat,
     routePlace.x ?? routePlace.longitude ?? routePlace.lng ?? routePlace.lon,
   );
+}
 
-  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+function getMapCoordinate(latitude, longitude) {
+  const toNumber = value => typeof value === "string" && value.trim() ? Number(value) : value;
+  const y = toNumber(latitude);
+  const x = toNumber(longitude);
+  if (!Number.isFinite(y) || Math.abs(y) > 90 || !Number.isFinite(x) || Math.abs(x) > 180) {
     return null;
   }
+  return { latitude: y, longitude: x };
+}
 
-  return {
-    latitude,
-    longitude,
-  };
+function isSameCoordinate(previous, coordinate) {
+  return previous?.latitude === coordinate.latitude && previous?.longitude === coordinate.longitude;
 }
 
 function getDistanceMeters(from, to) {
@@ -346,16 +369,38 @@ function getMapMarkersFromPlaces(places) {
   return places.map(getMapCenterFromPlace).filter(Boolean);
 }
 
+function getSearchResultAddresses(result) {
+  return [
+    result?.raw?.roadAddress,
+    result?.raw?.road_address_name,
+    result?.roadAddress,
+    result?.address,
+    result?.raw?.address,
+    result?.raw?.address_name,
+    result?.raw?.detail,
+    result?.jibunAddress,
+    result?.raw?.jibunAddress,
+  ].filter(Boolean);
+}
+
+function getSearchMarkerAddress(result) {
+  if (!result) return null;
+  const addresses = getSearchResultAddresses(result).map(parseKoreanAddress).filter(Boolean);
+  const roadAddress = addresses.find(({ type }) => type === "roadAddress")?.line ?? "";
+  const jibunAddress = addresses.find(({ type }) => type === "jibunAddress")?.line ?? "";
+  const address = roadAddress || jibunAddress;
+  return address ? { address, roadAddress, jibunAddress, raw: result.raw } : null;
+}
+
 function sortPlacesByDistance(places, referenceCenter) {
-  if (!referenceCenter) {
+  if (!referenceCenter || places.length < 2) {
     return places;
   }
 
-  return [...places].sort(
-    (left, right) =>
-      getDistanceMeters(referenceCenter, getMapCenterFromPlace(left)) -
-      getDistanceMeters(referenceCenter, getMapCenterFromPlace(right)),
-  );
+  return places
+    .map(place => ({ place, distance: getDistanceMeters(referenceCenter, getMapCenterFromPlace(place)) }))
+    .sort((left, right) => left.distance - right.distance)
+    .map(({ place }) => place);
 }
 
 function toTargetArrivalTime(time) {
@@ -520,6 +565,30 @@ export function ScheduleAlarmAddScreen({
     setActivePlaceType,
   ] = useState("origin");
 
+  const [hasOpenedRouteMap, setHasOpenedRouteMap] = useState(() => initialStep === "route");
+  const [routeMapSessionKey, setRouteMapSessionKey] = useState(0);
+  const isRouteFlowStep = step === "routeSetup" || step === "route" || step === "addressList";
+  const keepRouteMapMounted = isRouteFlowStep && (hasOpenedRouteMap || step === "route");
+
+  useEffect(() => {
+    if (!isRouteFlowStep && hasOpenedRouteMap) {
+      setHasOpenedRouteMap(false);
+    }
+  }, [isRouteFlowStep, hasOpenedRouteMap]);
+
+  useEffect(() => {
+    if (step === "routeSetup") {
+      preloadNaverMap?.()?.catch?.(() => null);
+      loadCachedMapCenter?.()?.catch?.(() => null);
+    }
+  }, [step]);
+
+  const isEditingExistingSchedule =
+    initialValues?.notificationId !== undefined &&
+    initialValues?.notificationId !== null &&
+    initialValues?.notificationId !== "";
+  const formHeaderTitle = isEditingExistingSchedule ? "경로 및 시간 재설정" : "알림 추가";
+
   const formattedTime =
     `${arrivalTime.period} ${arrivalTime.hour} : ${arrivalTime.minute}`;
 
@@ -529,6 +598,10 @@ export function ScheduleAlarmAddScreen({
   const hasPreselectedRoute = Boolean(initialValues?.selectedRoute);
 
   const handleNextPress = () => {
+    if (!selectedRoute && !hasPreselectedRoute) {
+      preloadNaverMap().catch(() => null);
+      loadCachedMapCenter().catch(() => null);
+    }
     setStep(selectedRoute || hasPreselectedRoute ? "alarmFinal" : "routeSetup");
   };
 
@@ -579,29 +652,6 @@ export function ScheduleAlarmAddScreen({
   }, backHandlingEnabled);
 
   const renderStep = () => {
-  if (step === "route") {
-    return (
-      <ScheduleRouteMapStep
-        activePlaceType={activePlaceType}
-        headerTitle={initialStep === "route" ? "경로 재설정" : mapTitle}
-        initialDestination={routePlaces.destination}
-        initialOrigin={routePlaces.origin}
-        onBackPress={handleBackPress}
-        onPlaceSelect={(type, place) => {
-          setRoutePlaces((current) => ({
-            ...current,
-            [type]: preserveCoordinatesForSamePlace(current[type], place),
-          }));
-          setStep("routeSetup");
-        }}
-        onAddressListPress={() =>
-          setStep("addressList")
-        }
-        selectionMode
-      />
-    );
-  }
-
   if (step === "addressList") {
     return (
       <AddressManagementScreen
@@ -639,7 +689,7 @@ export function ScheduleAlarmAddScreen({
   if (step === "routeSetup") {
     return (
       <ScheduleRouteSetupStep
-        headerTitle={initialStep === "routeSetup" ? mapTitle : "알림 추가"}
+        headerTitle={initialStep === "routeSetup" ? mapTitle : formHeaderTitle}
         onBackPress={handleBackPress}
         onNextPress={() =>
           setStep("routeResult")
@@ -647,6 +697,8 @@ export function ScheduleAlarmAddScreen({
         onPlacePress={(type) => {
           preloadNaverMap().catch(() => null);
           setActivePlaceType(type);
+          setHasOpenedRouteMap(true);
+          setRouteMapSessionKey((value) => value + 1);
           setStep("route");
         }}
         places={routePlaces}
@@ -740,7 +792,7 @@ export function ScheduleAlarmAddScreen({
         onBackPress={
           handleBackPress
         }
-        title="알림 추가"
+        title={formHeaderTitle}
         titleStyle={
           styles.headerTitle
         }
@@ -868,7 +920,43 @@ export function ScheduleAlarmAddScreen({
     </View>
   );
   };
-  return <ScreenTransition transitionKey={step} transitionDepth={{ form: 0, routeSetup: 1, route: 2, addressList: 3, routeResult: 2, alarmFinal: 3 }[step] ?? 0} animateOnMount={false}>{renderStep()}</ScreenTransition>;
+  const transitionDepth = { form: 0, routeSetup: 1, route: 2, addressList: 3, routeResult: 2, alarmFinal: 3 }[step] ?? 0;
+  if (!keepRouteMapMounted) {
+    return (
+      <ScreenTransition transitionKey={step} transitionDepth={transitionDepth} animateOnMount={false}>
+        {renderStep()}
+      </ScreenTransition>
+    );
+  }
+
+  return (
+    <ScreenTransition transitionKey={step} transitionDepth={transitionDepth} animateOnMount={false}>
+      <View
+        pointerEvents={step === "route" ? "auto" : "none"}
+        style={step === "route" ? styles.routeMapLayer : styles.routeMapHidden}
+      >
+        <ScheduleRouteMapStep
+          activePlaceType={activePlaceType}
+          headerTitle={initialStep === "route" ? "경로 재설정" : mapTitle}
+          initialDestination={routePlaces.destination}
+          initialOrigin={routePlaces.origin}
+          isVisible={step === "route"}
+          onBackPress={handleBackPress}
+          onPlaceSelect={(type, place) => {
+            setRoutePlaces((current) => ({
+              ...current,
+              [type]: preserveCoordinatesForSamePlace(current[type], place),
+            }));
+            setStep("routeSetup");
+          }}
+          onAddressListPress={() => setStep("addressList")}
+          resetSessionKey={routeMapSessionKey}
+          selectionMode
+        />
+      </View>
+      {step !== "route" ? renderStep() : null}
+    </ScreenTransition>
+  );
 }
 
 function ScheduleRouteSetupStep({
@@ -1072,12 +1160,12 @@ export function ScheduleRouteMapStep({
   activePlaceType: initialActivePlaceType = "origin",
   initialDestination,
   initialOrigin,
-  isLoadingCurrentAddress,
-  currentAddressError,
+  isVisible = true,
   onBackPress,
   onConfirm,
   onAddressListPress,
   onPlaceSelect,
+  resetSessionKey = 0,
   selectionMode = false,
 }) {
   const { height } =
@@ -1085,6 +1173,10 @@ export function ScheduleRouteMapStep({
 
   const SHEET_COLLAPSED_VISIBLE_HEIGHT =
     36;
+  const PIN_RESULT_ROW_HEIGHT = 64;
+  const PIN_MAX_VISIBLE_ITEMS = 3;
+  const PIN_LIST_MAX_HEIGHT = PIN_RESULT_ROW_HEIGHT * PIN_MAX_VISIBLE_ITEMS;
+  const SHEET_CHROME_HEIGHT = 106;
 
   const sheetHeight =
     Math.round(
@@ -1173,6 +1265,11 @@ export function ScheduleRouteMapStep({
     activePlaceType,
     setActivePlaceType,
   ] = useState(initialActivePlaceType);
+  const lastResetSessionKeyRef = useRef(resetSessionKey);
+
+  useEffect(() => {
+    setActivePlaceType(initialActivePlaceType);
+  }, [initialActivePlaceType]);
 
   const [
     placeResults,
@@ -1188,41 +1285,40 @@ export function ScheduleRouteMapStep({
     placeSearchError,
     setPlaceSearchError,
   ] = useState("");
+  const [isSearchResultsHidden, setIsSearchResultsHidden] = useState(false);
 
-  const [
-    userLocation,
-    setUserLocation,
-  ] = useState(() => getCachedCurrentCoordinate());
+  const [userLocation, setUserLocation] = useState(null);
 
   const [
     mapSelectedCoordinate,
     setMapSelectedCoordinate,
   ] = useState(null);
 
-  const [
-    currentMapCenter,
-    setCurrentMapCenter,
-  ] = useState(() => getMapCenterFromPlaces(origin, destination, initialActivePlaceType)
-    ?? userLocation ?? NAVER_MAP_DEFAULT_CENTER);
+  const initialMapCenterRef = useRef(null);
+  initialMapCenterRef.current ??= getMapCenterFromPlaces(origin, destination, initialActivePlaceType)
+    ?? NAVER_MAP_DEFAULT_CENTER;
+  const [mapCamera, setMapCamera] = useState(() => {
+    const cachedCenter = readCachedMapCenter();
+    return {
+      center: cachedCenter === null ? initialMapCenterRef.current : cachedCenter,
+      zoom: 15,
+      bearing: 0,
+      tilt: 0,
+    };
+  });
+  const isMapCenterReady = mapCamera.center !== undefined;
 
-  const [isMapReady, setIsMapReady] = useState(false);
   const [isMapLoading, setIsMapLoading] = useState(true);
-  const [isLoadingCurrentLocation, setIsLoadingCurrentLocation] = useState(!userLocation);
-  const [currentLocationError, setCurrentLocationError] = useState("");
-  const hasInteractedWithMapRef = useRef(false);
-  const locationRetryTimerRef = useRef(null);
-
-  const stopAutomaticLocation = () => {
-    hasInteractedWithMapRef.current = true;
-    hasAppliedInitialUserLocation.current = true;
-    clearTimeout(locationRetryTimerRef.current);
-    setIsLoadingCurrentLocation(false);
-  };
-
-  const [mapZoomLevel, setMapZoomLevel] = useState(15);
-
-  const hasAppliedInitialUserLocation =
-    useRef(Boolean(getMapCenterFromPlaces(origin, destination, initialActivePlaceType)));
+  const [locationMode, setLocationMode] = useState("off");
+  const locationModeRef = useRef("off");
+  const isLocationEnabled = locationMode !== "off";
+  const isFollowingLocation = locationMode === "follow";
+  const [isLocationConsentVisible, setIsLocationConsentVisible] = useState(false);
+  const [currentLocationError, setCurrentLocationError] = useState(null);
+  const [isCoarseLocation, setIsCoarseLocation] = useState(false);
+  const hasLocationConsentRef = useRef(false);
+  const locationConsentReadRef = useRef(null);
+  const stopLocationWatchRef = useRef(null);
 
   const [
     mapSelectedResults,
@@ -1243,6 +1339,10 @@ export function ScheduleRouteMapStep({
     mapSelectionError,
     setMapSelectionError,
   ] = useState("");
+  const mapSelectionScrollRef = useRef(null);
+  const [mapSelectionScrollOffset, setMapSelectionScrollOffset] = useState(0);
+  const [mapSelectionViewportHeight, setMapSelectionViewportHeight] = useState(PIN_LIST_MAX_HEIGHT);
+  const [mapSelectionContentHeight, setMapSelectionContentHeight] = useState(0);
 
   const mapPressRequestIdRef =
     useRef(0);
@@ -1254,90 +1354,186 @@ export function ScheduleRouteMapStep({
     trimmedPlaceKeyword.length >
     0;
 
-  const selectedPlaceCenter =
-    getMapCenterFromPlaces(
-      origin,
-      destination,
-      activePlaceType,
-    );
-
-  const searchReferenceCenter =
-    currentMapCenter ??
-    mapSelectedCoordinate ??
-    userLocation ??
-    selectedPlaceCenter;
-  const searchReferenceCenterRef = useRef(searchReferenceCenter);
-  searchReferenceCenterRef.current = searchReferenceCenter;
+  const searchReferenceCenterRef = useRef(initialMapCenterRef.current);
+  searchReferenceCenterRef.current = mapCamera.center ?? initialMapCenterRef.current;
   const pinSearchControllerRef = useRef(null);
   const keywordSearchControllerRef = useRef(null);
   const keywordSearchThrottleRef = useRef(null);
   if (!keywordSearchThrottleRef.current) keywordSearchThrottleRef.current = createThrottledTask(1000);
 
   useEffect(() => () => {
+    locationConsentReadRef.current = null;
     mapPressRequestIdRef.current += 1;
     pinSearchControllerRef.current?.abort();
     keywordSearchControllerRef.current?.abort();
     keywordSearchThrottleRef.current.cancel();
+    flushCachedMapCenter();
   }, []);
 
   useEffect(() => {
+    if (isMapCenterReady) return;
+
     let isActive = true;
+    loadCachedMapCenter().then(center => {
+      if (!isActive) return;
+      setMapCamera(previous => previous.center ? previous : {
+        ...previous, center: center ?? initialMapCenterRef.current,
+      });
+    });
+    return () => { isActive = false; };
+  }, [isMapCenterReady]);
 
-    async function loadCurrentLocation() {
-      if (!isActive || hasInteractedWithMapRef.current) return;
-      setIsLoadingCurrentLocation(true);
-      try {
-        const coordinate =
-          await getCurrentCoordinate();
+  useEffect(() => {
+    if (mapCamera.center) rememberMapCenter(mapCamera.center);
+  }, [mapCamera.center]);
 
-        if (isActive) {
-          setIsLoadingCurrentLocation(false);
-          setCurrentLocationError("");
-          setUserLocation(
-            coordinate,
-          );
-
-          if (!hasAppliedInitialUserLocation.current) {
-            hasAppliedInitialUserLocation.current =
-              true;
-
-            setCurrentMapCenter(
-              coordinate,
-            );
-          }
-        }
-      } catch (error) {
-        if (!isActive) return;
-        setIsLoadingCurrentLocation(false);
-        setCurrentLocationError(getLocationErrorMessage(error));
-        if (!hasInteractedWithMapRef.current) {
-          locationRetryTimerRef.current = setTimeout(loadCurrentLocation, 5000);
-        }
-      }
-    }
-
-    loadCurrentLocation();
-
-    return () => {
-      isActive = false;
-      clearTimeout(locationRetryTimerRef.current);
-    };
-  }, []);
-
-  const focusPlaceSearch = (
-    type,
-  ) => {
-    setActivePlaceType(type);
+  useEffect(() => {
+    if (lastResetSessionKeyRef.current === resetSessionKey) return;
+    lastResetSessionKeyRef.current = resetSessionKey;
+    pinSearchControllerRef.current?.abort();
+    keywordSearchControllerRef.current?.abort();
+    keywordSearchThrottleRef.current.cancel();
+    mapPressRequestIdRef.current += 1;
+    placeSearchInputRef.current?.blur?.();
     setPlaceKeyword("");
     setPlaceResults([]);
     setPlaceSearchError("");
+    setIsSearchingPlaces(false);
+    setIsSearchResultsHidden(false);
     setMapSelectedCoordinate(null);
     setMapSelectedResults([]);
+    setSelectedMapResultIndex(0);
     setMapSelectionError("");
+    setIsReverseGeocoding(false);
+    setMapSelectionScrollOffset(0);
+    setMapSelectionContentHeight(0);
+    locationModeRef.current = "off";
+    setLocationMode("off");
+    stopLocationWatchRef.current?.();
+    stopLocationWatchRef.current = null;
+    setUserLocation(null);
+    setCurrentLocationError(null);
+    setIsCoarseLocation(false);
+    setIsLocationConsentVisible(false);
+    setIsSheetCollapsed(false);
+    lastSheetOffset.current = SHEET_EXPANDED_OFFSET;
+    sheetTranslateY?.setValue?.(SHEET_EXPANDED_OFFSET);
+  }, [resetSessionKey]);
 
-    requestAnimationFrame(() => {
-      placeSearchInputRef.current?.focus?.();
+  useEffect(() => {
+    function stopWatch() {
+      stopLocationWatchRef.current?.();
+      stopLocationWatchRef.current = null;
+    }
+
+    function startWatch() {
+      if (!isVisible || stopLocationWatchRef.current || locationModeRef.current === "off") return;
+
+      stopLocationWatchRef.current = watchCurrentCoordinate(coordinate => {
+        if (locationModeRef.current === "off") return;
+        setUserLocation(previous => isSameCoordinate(previous, coordinate) ? previous : coordinate);
+        if (locationModeRef.current === "follow") {
+          setMapCamera(previous => isSameCoordinate(previous.center, coordinate)
+            ? previous : { ...previous, center: coordinate });
+        }
+      }, error => {
+        if (locationModeRef.current === "off") return;
+        locationModeRef.current = "off";
+        setLocationMode("off");
+        setUserLocation(null);
+        setIsCoarseLocation(false);
+        setCurrentLocationError(error);
+      }, {
+        onAccuracyStatus: status => {
+          if (locationModeRef.current !== "off") setIsCoarseLocation(status === "coarse");
+        },
+      });
+    }
+
+    if (!isVisible) {
+      stopWatch();
+      flushCachedMapCenter();
+      return undefined;
+    }
+
+    const listener = AppState.addEventListener("change", state => {
+      if (state === "background") {
+        stopWatch();
+        setUserLocation(null);
+        flushCachedMapCenter();
+      } else if (state === "active") {
+        startWatch();
+      }
     });
+    if (isLocationEnabled && AppState.currentState !== "background") startWatch();
+
+    return () => {
+      listener.remove();
+      stopWatch();
+    };
+  }, [isLocationEnabled, isVisible]);
+
+  const followLocation = () => {
+    locationModeRef.current = "follow";
+    setLocationMode("follow");
+    setCurrentLocationError(null);
+  };
+
+  const pauseLocationFollow = () => {
+    if (locationModeRef.current !== "follow") return;
+    locationModeRef.current = "display";
+    setLocationMode("display");
+  };
+
+  const handleMapPan = () => {
+    pauseLocationFollow();
+    if (hasPlaceKeyword && !isSearchResultsHidden) {
+      setIsSearchResultsHidden(true);
+      placeSearchInputRef.current?.blur?.();
+    }
+  };
+
+  const handlePlaceInputFocus = () => {
+    if (isSearchResultsHidden) {
+      setIsSearchResultsHidden(false);
+    }
+  };
+
+  const toggleLocation = async () => {
+    if (locationModeRef.current !== "off") {
+      locationModeRef.current = "off";
+      setLocationMode("off");
+      stopLocationWatchRef.current?.();
+      stopLocationWatchRef.current = null;
+      setUserLocation(null);
+      setIsCoarseLocation(false);
+      return;
+    }
+    if (hasLocationConsentRef.current) {
+      followLocation();
+      return;
+    }
+    if (locationConsentReadRef.current) return;
+
+    const request = AsyncStorage.getItem(LOCATION_CONSENT_KEY).catch(() => null);
+    locationConsentReadRef.current = request;
+    const consent = await request;
+    if (locationConsentReadRef.current !== request) return;
+    locationConsentReadRef.current = null;
+
+    if (consent === "accepted") {
+      hasLocationConsentRef.current = true;
+      followLocation();
+    } else {
+      setIsLocationConsentVisible(true);
+    }
+  };
+
+  const acceptLocationConsent = () => {
+    hasLocationConsentRef.current = true;
+    AsyncStorage.setItem(LOCATION_CONSENT_KEY, "accepted").catch(() => null);
+    setIsLocationConsentVisible(false);
+    followLocation();
   };
 
   const sheetTranslateY =
@@ -1351,6 +1547,52 @@ export function ScheduleRouteMapStep({
     useRef(
       SHEET_EXPANDED_OFFSET,
     );
+  const [isSheetCollapsed, setIsSheetCollapsed] = useState(false);
+
+  const hasMapSelection = Boolean(mapSelectedCoordinate);
+  const showMapSelectionSheet =
+    hasMapSelection && !isReverseGeocoding && mapSelectedResults.length > 0;
+  const visiblePinItemCount = Math.min(
+    Math.max(mapSelectedResults.length, 1),
+    PIN_MAX_VISIBLE_ITEMS,
+  );
+  const pinListViewportHeight = visiblePinItemCount * PIN_RESULT_ROW_HEIGHT;
+  const selectionStatusHeight = mapSelectionError ? 44 : 0;
+  const activeSheetHeight = showMapSelectionSheet
+    ? Math.min(
+      Math.round(height * 0.65),
+      Math.max(SHEET_CHROME_HEIGHT + pinListViewportHeight + selectionStatusHeight, 176),
+    )
+    : sheetHeight;
+  const activeSheetCollapsedOffset = Math.max(
+    activeSheetHeight - SHEET_COLLAPSED_VISIBLE_HEIGHT,
+    0,
+  );
+  const sheetCollapsedOffsetRef = useRef(SHEET_COLLAPSED_OFFSET);
+  sheetCollapsedOffsetRef.current = activeSheetCollapsedOffset;
+
+  const expandRouteSheet = (animateFromBottom = false, targetHeight = activeSheetHeight) => {
+    const startOffset = animateFromBottom
+      ? Math.max(targetHeight, sheetHeight, 220)
+      : lastSheetOffset.current;
+    lastSheetOffset.current = SHEET_EXPANDED_OFFSET;
+    setIsSheetCollapsed(false);
+    if (animateFromBottom || startOffset > SHEET_EXPANDED_OFFSET) {
+      if (animateFromBottom) {
+        sheetTranslateY?.setValue?.(startOffset);
+      }
+      if (typeof Animated?.spring === "function") {
+        Animated.spring(sheetTranslateY, {
+          toValue: SHEET_EXPANDED_OFFSET,
+          useNativeDriver: false,
+        })?.start?.();
+      } else {
+        sheetTranslateY?.setValue?.(SHEET_EXPANDED_OFFSET);
+      }
+    } else {
+      sheetTranslateY?.setValue?.(SHEET_EXPANDED_OFFSET);
+    }
+  };
 
   const panResponder =
     useRef(
@@ -1368,6 +1610,7 @@ export function ScheduleRouteMapStep({
           _,
           gestureState,
         ) => {
+          const collapsedOffset = sheetCollapsedOffsetRef.current;
           const nextOffset =
             Math.min(
               Math.max(
@@ -1377,10 +1620,10 @@ export function ScheduleRouteMapStep({
                 SHEET_EXPANDED_OFFSET,
               ),
 
-              SHEET_COLLAPSED_OFFSET,
+              collapsedOffset,
             );
 
-          sheetTranslateY.setValue(
+          sheetTranslateY?.setValue?.(
             nextOffset,
           );
         },
@@ -1389,6 +1632,7 @@ export function ScheduleRouteMapStep({
           _,
           gestureState,
         ) => {
+          const collapsedOffset = sheetCollapsedOffsetRef.current;
           const releasedOffset =
             Math.min(
               Math.max(
@@ -1398,24 +1642,25 @@ export function ScheduleRouteMapStep({
                 SHEET_EXPANDED_OFFSET,
               ),
 
-              SHEET_COLLAPSED_OFFSET,
+              collapsedOffset,
             );
 
           const snapMiddle =
             (SHEET_EXPANDED_OFFSET +
-              SHEET_COLLAPSED_OFFSET) /
+              collapsedOffset) /
             2;
 
           const nextOffset =
             releasedOffset <
             snapMiddle
               ? SHEET_EXPANDED_OFFSET
-              : SHEET_COLLAPSED_OFFSET;
+              : collapsedOffset;
 
           lastSheetOffset.current =
             nextOffset;
+          setIsSheetCollapsed(nextOffset > SHEET_EXPANDED_OFFSET);
 
-          Animated.spring(
+          Animated?.spring?.(
             sheetTranslateY,
             {
               toValue:
@@ -1424,13 +1669,14 @@ export function ScheduleRouteMapStep({
               useNativeDriver:
                 false,
             },
-          ).start();
+          )?.start?.();
         },
 
         onPanResponderTerminate: (
           _,
           gestureState,
         ) => {
+          const collapsedOffset = sheetCollapsedOffsetRef.current;
           const releasedOffset =
             Math.min(
               Math.max(
@@ -1440,24 +1686,25 @@ export function ScheduleRouteMapStep({
                 SHEET_EXPANDED_OFFSET,
               ),
 
-              SHEET_COLLAPSED_OFFSET,
+              collapsedOffset,
             );
 
           const snapMiddle =
             (SHEET_EXPANDED_OFFSET +
-              SHEET_COLLAPSED_OFFSET) /
+              collapsedOffset) /
             2;
 
           const nextOffset =
             releasedOffset <
             snapMiddle
               ? SHEET_EXPANDED_OFFSET
-              : SHEET_COLLAPSED_OFFSET;
+              : collapsedOffset;
 
           lastSheetOffset.current =
             nextOffset;
+          setIsSheetCollapsed(nextOffset > SHEET_EXPANDED_OFFSET);
 
-          Animated.spring(
+          Animated?.spring?.(
             sheetTranslateY,
             {
               toValue:
@@ -1466,7 +1713,7 @@ export function ScheduleRouteMapStep({
               useNativeDriver:
                 false,
             },
-          ).start();
+          )?.start?.();
         },
       }),
     ).current;
@@ -1522,12 +1769,12 @@ export function ScheduleRouteMapStep({
                   ? nextResults
                   : [];
 
-              setPlaceResults(
-                sortPlacesByDistance(
-                  normalizedResults,
-                  searchReferenceCenterRef.current,
-                ),
-              );
+              const sortedResults = sortPlacesByDistance(normalizedResults, searchReferenceCenterRef.current);
+              setPlaceResults(sortedResults);
+              if (locationModeRef.current !== "follow") {
+                const center = getMapMarkersFromPlaces(sortedResults)[0];
+                if (center) setMapCamera(previous => ({ ...previous, center }));
+              }
             }
           } catch (error) {
             if (
@@ -1571,7 +1818,7 @@ export function ScheduleRouteMapStep({
   ) => {
     pinSearchControllerRef.current?.abort();
     keywordSearchControllerRef.current?.abort();
-    if (value.trim()) stopAutomaticLocation();
+    if (value.trim()) pauseLocationFollow();
     mapPressRequestIdRef.current +=
       1;
 
@@ -1580,37 +1827,27 @@ export function ScheduleRouteMapStep({
     setSelectedMapResultIndex(0);
     setMapSelectionError("");
     setIsReverseGeocoding(false);
+    setIsSearchResultsHidden(false);
     setPlaceKeyword(value);
     if (value.trim()) {
-      setMapZoomLevel(13);
+      setMapCamera(previous => previous.zoom === 13 ? previous : { ...previous, zoom: 13 });
     }
   };
 
   const handleMapPress = async ({
     latitude,
     longitude,
-  }) => {
+  }, markerResult) => {
+    const coordinate = getMapCoordinate(latitude, longitude);
+    if (!coordinate) return;
+    const { latitude: resolvedLatitude, longitude: resolvedLongitude } = coordinate;
+
     pinSearchControllerRef.current?.abort();
     keywordSearchControllerRef.current?.abort();
     keywordSearchThrottleRef.current.cancel();
     const pinController = new AbortController();
     pinSearchControllerRef.current = pinController;
-    stopAutomaticLocation();
-    const resolvedLatitude =
-      Number(latitude);
-    const resolvedLongitude =
-      Number(longitude);
-
-    if (
-      !Number.isFinite(
-        resolvedLatitude,
-      ) ||
-      !Number.isFinite(
-        resolvedLongitude,
-      )
-    ) {
-      return;
-    }
+    pauseLocationFollow();
 
     const requestId =
       mapPressRequestIdRef.current +
@@ -1619,29 +1856,25 @@ export function ScheduleRouteMapStep({
     mapPressRequestIdRef.current =
       requestId;
 
-    const coordinate = {
-      latitude: resolvedLatitude,
-      longitude: resolvedLongitude,
-    };
-
     setMapSelectedCoordinate(
       coordinate,
     );
     setMapSelectedResults([]);
     setSelectedMapResultIndex(0);
     setMapSelectionError("");
+    setMapSelectionScrollOffset(0);
+    setMapSelectionContentHeight(0);
+    mapSelectionScrollRef.current?.scrollTo?.({ y: 0, animated: false });
     setPlaceKeyword("");
     setPlaceResults([]);
     setPlaceSearchError("");
+    setIsSearchResultsHidden(false);
     setIsReverseGeocoding(true);
 
     placeSearchInputRef.current?.blur?.();
 
     try {
-      const geocoded =
-        await reverseGeocode(
-          coordinate,
-        );
+      const geocoded = getSearchMarkerAddress(markerResult) ?? await lookupPinAddress(coordinate);
 
       if (
         pinController.signal.aborted || requestId !==
@@ -1650,29 +1883,29 @@ export function ScheduleRouteMapStep({
         return;
       }
 
-      const roadAddress =
-        (geocoded.roadAddress ||
-          geocoded.address ||
-          "").trim();
+      const rawPinAddress = geocoded?.roadAddress || geocoded?.address || geocoded?.jibunAddress || "";
+      const pinAddress = typeof normalizePlaceAddress === "function"
+        ? normalizePlaceAddress(rawPinAddress)
+        : rawPinAddress.trim();
 
-      if (!roadAddress) {
+      if (!pinAddress) {
         throw new Error("선택한 위치의 주소 정보가 없습니다.");
       }
 
       let searchResults = [];
       let searchErrorMessage = "";
 
-      if (roadAddress) {
+      if (typeof searchAddresses === "function") {
         try {
-          searchResults =
-            await searchAddresses({
-              keyword: roadAddress,
-              signal: pinController.signal,
-            });
+          const found = await searchAddresses({
+            keyword: pinAddress,
+            fallbackToGeocodedAddress: false,
+            signal: pinController.signal,
+          });
+          if (pinController.signal.aborted) return;
+          searchResults = Array.isArray(found) ? found : [];
         } catch (searchError) {
-          searchErrorMessage =
-            searchError?.message ??
-            "주소 검색 결과를 불러오지 못했습니다.";
+          searchErrorMessage = searchError?.message || "업체 목록을 불러오지 못했습니다.";
         }
       }
 
@@ -1683,29 +1916,35 @@ export function ScheduleRouteMapStep({
         return;
       }
 
-      const normalizedResults =
-        Array.isArray(searchResults)
-          ? sortPlacesByDistance(
-              // Keyword search can return unrelated places, even for a full address.
-              searchResults.filter((result) =>
-                [result.address, result.roadAddress, result.raw?.roadAddress, result.raw?.jibunAddress]
-                  .some((address) =>
-                    typeof address === "string" &&
-                    address.replace(/\s+/g, "") === roadAddress.replace(/\s+/g, ""),
-                  ),
-              ),
-              coordinate,
-            )
-          : [];
+      const mergedResults = markerResult
+        ? [
+            markerResult,
+            ...searchResults.filter(
+              (item) =>
+                item?.id !== markerResult?.id &&
+                !(item?.name && item.name === markerResult?.name && (item?.address || item?.roadAddress) === (markerResult?.address || markerResult?.roadAddress)),
+            ),
+          ]
+        : searchResults;
+      const baseResults = mergedResults;
+
+      const normalizedResults = baseResults.map((result, index) => {
+        const resolvedAddress = result?.address || result?.roadAddress || pinAddress;
+        const resolvedName = result?.name || resolvedAddress || pinAddress;
+        return {
+          ...result,
+          id: result?.id ?? `map-${resolvedLatitude}-${resolvedLongitude}-${index}`,
+          name: resolvedName,
+          address: resolvedAddress,
+          roadAddress: result?.roadAddress || resolvedAddress,
+        };
+      });
 
       const fallbackResult = {
         id: `map-${resolvedLatitude}-${resolvedLongitude}`,
-        name:
-          geocoded.name ||
-          roadAddress ||
-          "선택한 위치",
-        address: roadAddress,
-        roadAddress,
+        name: pinAddress,
+        address: pinAddress,
+        roadAddress: geocoded.roadAddress ? pinAddress : "",
         x: resolvedLongitude,
         y: resolvedLatitude,
         latitude: resolvedLatitude,
@@ -1713,17 +1952,28 @@ export function ScheduleRouteMapStep({
         raw: geocoded.raw,
       };
 
-      setMapSelectedResults(
+      const nextResults =
         normalizedResults.length > 0
           ? normalizedResults
-          : [fallbackResult],
+          : [fallbackResult];
+      const nextVisibleCount = Math.min(
+        Math.max(nextResults.length, 1),
+        PIN_MAX_VISIBLE_ITEMS,
+      );
+      const nextTargetHeight = Math.min(
+        Math.round(height * 0.65),
+        Math.max(
+          SHEET_CHROME_HEIGHT +
+            nextVisibleCount * PIN_RESULT_ROW_HEIGHT +
+            (normalizedResults.length === 0 && searchErrorMessage ? 44 : 0),
+          176,
+        ),
       );
 
-      setMapSelectionError(
-        normalizedResults.length === 0
-          ? searchErrorMessage
-          : "",
-      );
+      setMapSelectedResults(nextResults);
+
+      setMapSelectionError(normalizedResults.length === 0 ? searchErrorMessage : "");
+      expandRouteSheet(selectionMode, nextTargetHeight);
     } catch (error) {
       if (
         pinController.signal.aborted || requestId !==
@@ -1732,18 +1982,23 @@ export function ScheduleRouteMapStep({
         return;
       }
 
+      const fallbackTargetHeight = Math.min(
+        Math.round(height * 0.65),
+        Math.max(SHEET_CHROME_HEIGHT + PIN_RESULT_ROW_HEIGHT + 44, 176),
+      );
       setMapSelectedResults([{
         id: `map-${resolvedLatitude}-${resolvedLongitude}`,
-        name: "선택한 위치",
+        name: markerResult?.name || "선택한 위치",
         address: `${resolvedLatitude.toFixed(6)}, ${resolvedLongitude.toFixed(6)}`,
         roadAddress: "",
         x: resolvedLongitude,
         y: resolvedLatitude,
         latitude: resolvedLatitude,
         longitude: resolvedLongitude,
-        raw: coordinate,
+        raw: markerResult?.raw ?? coordinate,
       }]);
-      setMapSelectionError("");
+      setMapSelectionError("선택한 위치의 주소를 확인하지 못했습니다.");
+      expandRouteSheet(selectionMode, fallbackTargetHeight);
     } finally {
       if (
         requestId ===
@@ -1754,61 +2009,31 @@ export function ScheduleRouteMapStep({
     }
   };
 
-  const handleMapCameraIdle = ({
-    latitude,
-    longitude,
-    zoom,
-  }) => {
-    const resolvedLatitude =
-      Number(latitude);
-    const resolvedLongitude =
-      Number(longitude);
+  const handleMapCameraIdle = ({ latitude, longitude, zoom, bearing, tilt }) => {
+    const center = getMapCoordinate(latitude, longitude);
+    if (!center) return;
+    const following = locationModeRef.current === "follow";
 
-    if (
-      !Number.isFinite(
-        resolvedLatitude,
-      ) ||
-      !Number.isFinite(
-        resolvedLongitude,
-      )
-    ) {
-      return;
-    }
-
-    const resolvedZoom = Number(zoom);
-    if (Number.isFinite(resolvedZoom)) {
-      setMapZoomLevel(resolvedZoom);
-    }
-
-    setCurrentMapCenter(
-      (previousCenter) => {
-        if (
-          previousCenter &&
-          Math.abs(
-            previousCenter.latitude -
-              resolvedLatitude,
-          ) < 0.0000001 &&
-          Math.abs(
-            previousCenter.longitude -
-              resolvedLongitude,
-          ) < 0.0000001
-        ) {
-          return previousCenter;
-        }
-
-        return {
-          latitude: resolvedLatitude,
-          longitude: resolvedLongitude,
-        };
-      },
-    );
+    setMapCamera(previous => {
+      const nextCenter = following ? previous.center : center;
+      const nextZoom = Number.isFinite(zoom) ? zoom : previous.zoom;
+      const nextBearing = Number.isFinite(bearing) ? bearing : previous.bearing;
+      const nextTilt = Number.isFinite(tilt) ? tilt : previous.tilt;
+      const sameCenter = previous.center && nextCenter
+        && Math.abs(previous.center.latitude - nextCenter.latitude) < 0.0000001
+        && Math.abs(previous.center.longitude - nextCenter.longitude) < 0.0000001;
+      if (sameCenter && nextZoom === previous.zoom && nextBearing === previous.bearing && nextTilt === previous.tilt) {
+        return previous;
+      }
+      return { center: sameCenter ? previous.center : nextCenter, zoom: nextZoom, bearing: nextBearing, tilt: nextTilt };
+    });
   };
 
   const updateTypedPlace = (
     type,
     value,
   ) => {
-    stopAutomaticLocation();
+    pauseLocationFollow();
     const nextPlace =
       createRoutePlace(value);
 
@@ -1830,7 +2055,7 @@ export function ScheduleRouteMapStep({
   const selectPlaceResult = (
     result,
   ) => {
-    stopAutomaticLocation();
+    pauseLocationFollow();
     const nextPlace =
       createRoutePlaceFromSearchResult(
         result,
@@ -1868,6 +2093,7 @@ export function ScheduleRouteMapStep({
     setPlaceKeyword("");
     setPlaceResults([]);
     setPlaceSearchError("");
+    setIsSearchResultsHidden(false);
     setMapSelectedCoordinate(null);
     setMapSelectedResults([]);
     setMapSelectionError("");
@@ -1927,38 +2153,52 @@ export function ScheduleRouteMapStep({
     setMapSelectionError("");
   };
 
-  const searchResultMarkers =
-    getMapMarkersFromPlaces(
-      placeResults,
-    );
+  const searchResultMarkers = useMemo(() => getMapMarkersFromPlaces(placeResults), [placeResults]);
 
-  const nearestSearchResultCenter =
-    searchResultMarkers[0] ?? null;
+  const handleSearchMarkerPress = (coordinate) => {
+    const result = placeResults.find(place => {
+      const position = getMapCenterFromPlace(place);
+      return position?.latitude === coordinate.latitude && position?.longitude === coordinate.longitude;
+    });
+    if (result) return handleMapPress(coordinate, result);
+  };
 
-  const mapCenter =
-    hasPlaceKeyword &&
-    nearestSearchResultCenter
-      ? nearestSearchResultCenter
-      : currentMapCenter ??
-        selectedPlaceCenter ??
-        userLocation ??
-        mapSelectedCoordinate;
+  const mapMarkers = useMemo(() => {
+    if (mapSelectedCoordinate) return [mapSelectedCoordinate];
+    return hasPlaceKeyword ? searchResultMarkers : undefined;
+  }, [mapSelectedCoordinate, hasPlaceKeyword, searchResultMarkers]);
 
-  const mapMarkers =
-    mapSelectedCoordinate
-      ? [mapSelectedCoordinate]
-      : hasPlaceKeyword &&
-    searchResultMarkers.length > 0
-      ? searchResultMarkers
-      : undefined;
+  const canApplyMapSelection = showMapSelectionSheet;
+  const showPlaceResultPanel = hasPlaceKeyword && !isSearchResultsHidden;
+  const isPinListScrollable = mapSelectedResults.length > PIN_MAX_VISIBLE_ITEMS;
+  const effectivePinViewportHeight = Math.min(
+    mapSelectionViewportHeight || pinListViewportHeight,
+    pinListViewportHeight,
+  );
+  const effectivePinContentHeight = Math.max(
+    mapSelectionContentHeight,
+    mapSelectedResults.length * PIN_RESULT_ROW_HEIGHT,
+    effectivePinViewportHeight,
+  );
+  const pinScrollbarTrackHeight = Math.max(effectivePinViewportHeight - 12, 24);
+  const pinScrollbarThumbHeight = Math.max(
+    24,
+    Math.round(pinScrollbarTrackHeight * (effectivePinViewportHeight / effectivePinContentHeight)),
+  );
+  const pinScrollbarMaxTravel = Math.max(pinScrollbarTrackHeight - pinScrollbarThumbHeight, 0);
+  const pinScrollableRange = Math.max(effectivePinContentHeight - effectivePinViewportHeight, 1);
+  const pinScrollbarThumbTop = Math.round(
+    pinScrollbarMaxTravel * Math.min(1, Math.max(0, mapSelectionScrollOffset / pinScrollableRange)),
+  );
 
-  const hasMapSelection =
-    Boolean(mapSelectedCoordinate);
-
-  const canApplyMapSelection =
-    hasMapSelection &&
-    !isReverseGeocoding &&
-    mapSelectedResults.length > 0;
+  const isBottomSheetVisible = !selectionMode || showMapSelectionSheet;
+  const logoBottomMargin = isBottomSheetVisible
+    ? (isSheetCollapsed ? SHEET_COLLAPSED_VISIBLE_HEIGHT : activeSheetHeight) + 8
+    : (!hasMapSelection ? 68 : 12);
+  const mapLogoMargin = useMemo(
+    () => ({ left: 12, bottom: logoBottomMargin }),
+    [logoBottomMargin],
+  );
 
   return (
     <View
@@ -1966,26 +2206,26 @@ export function ScheduleRouteMapStep({
         styles.mapScreen
       }
     >
-      <View
-        style={{ flex: 1 }}
-        onStartShouldSetResponderCapture={() => {
-          stopAutomaticLocation();
-          return false;
-        }}
-      >
-        <NaverMapView
-          center={mapCenter ?? undefined}
-          level={mapZoomLevel}
-          markers={mapMarkers}
-          onCameraIdle={handleMapCameraIdle}
-          onMapPress={handleMapPress}
-          showCenterMarker={false}
-          onReady={() => {
-            setIsMapReady(true);
-            setIsMapLoading(false);
-          }}
-          onError={() => setIsMapLoading(false)}
-        />
+      <View style={{ flex: 1 }}>
+        {isMapCenterReady && (
+          <NaverMapView
+            bearing={mapCamera.bearing}
+            center={mapCamera.center}
+            currentLocation={isLocationEnabled ? userLocation : null}
+            level={mapCamera.zoom}
+            logoAlign="BottomLeft"
+            logoMargin={mapLogoMargin}
+            markers={mapMarkers}
+            onCameraIdle={handleMapCameraIdle}
+            onMapPan={isFollowingLocation || showPlaceResultPanel ? handleMapPan : undefined}
+            onMapPress={handleMapPress}
+            onMarkerPress={hasPlaceKeyword && !hasMapSelection ? handleSearchMarkerPress : undefined}
+            showCenterMarker={false}
+            tilt={mapCamera.tilt}
+            onReady={() => setIsMapLoading(false)}
+            onError={() => setIsMapLoading(false)}
+          />
+        )}
       </View>
 
       <View
@@ -2011,37 +2251,36 @@ export function ScheduleRouteMapStep({
           type="back"
         />
 
-        <View
-          style={
-            styles.placeSearchBox
-          }
-        >
-          <SearchIcon />
-
-          <TextInput
-            onChangeText={
-              handlePlaceKeywordChange
-            }
-            placeholder={
-              activePlaceType ===
-              "origin"
+        <View style={styles.mapSearchRow}>
+          <View style={styles.placeSearchBox}>
+            <SearchIcon />
+            <TextInput
+              onChangeText={handlePlaceKeywordChange}
+              onFocus={handlePlaceInputFocus}
+              onPressIn={handlePlaceInputFocus}
+              placeholder={activePlaceType === "origin"
                 ? "출발지 장소명 또는 건물명으로 검색"
-                : "도착지 장소명 또는 건물명으로 검색"
-            }
-            placeholderTextColor={
-              colors.gray06
-            }
-            style={
-              styles.placeSearchInput
-            }
-            ref={placeSearchInputRef}
-            value={
-              placeKeyword
-            }
-          />
+                : "도착지 장소명 또는 건물명으로 검색"}
+              placeholderTextColor={colors.gray06}
+              style={styles.placeSearchInput}
+              ref={placeSearchInputRef}
+              value={placeKeyword}
+            />
+          </View>
+          <LocationToggleButton enabled={isLocationEnabled} following={isFollowingLocation} onPress={toggleLocation} />
         </View>
 
-        {hasPlaceKeyword ? (
+        {(currentLocationError || (isLocationEnabled && (!userLocation || isCoarseLocation))) && (
+          <Text accessibilityLiveRegion="polite" style={styles.currentLocationStatus}>
+            {currentLocationError
+              ? getLocationErrorMessage(currentLocationError)
+              : !userLocation
+                ? "현재 위치를 불러오는 중"
+                : "대략적인 위치만 허용되어 오차가 클 수 있습니다. 기기 설정에서 정확한 위치를 켜주세요."}
+          </Text>
+        )}
+
+        {showPlaceResultPanel ? (
           <View
             style={
               styles.placeResultPanel
@@ -2087,48 +2326,29 @@ export function ScheduleRouteMapStep({
                 }
               >
                 {placeResults.map(
-                  (result) => (
-                    <Pressable
-                      accessibilityRole="button"
-                      key={
-                        result.id ??
-                        `${result.name}-${result.address}-${result.roadAddress}`
-                      }
-                      onPress={() =>
-                        selectPlaceResult(
-                          result,
-                        )
-                      }
-                      style={
-                        styles.placeResultRow
-                      }
-                    >
-                      <Text
-                        numberOfLines={
-                          1
+                  (result) => {
+                    const address = result.roadAddress || result.address;
+                    return (
+                      <Pressable
+                        accessibilityRole="button"
+                        key={
+                          result.id ??
+                          `${result.name}-${result.address}-${result.roadAddress}`
                         }
-                        style={
-                          styles.placeResultName
-                        }
+                        onPress={() => selectPlaceResult(result)}
+                        style={styles.placeResultRow}
                       >
-                        {
-                          result.name
-                        }
-                      </Text>
-
-                      <Text
-                        numberOfLines={
-                          1
-                        }
-                        style={
-                          styles.placeResultAddress
-                        }
-                      >
-                        {result.roadAddress ||
-                          result.address}
-                      </Text>
-                    </Pressable>
-                  ),
+                        <Text numberOfLines={1} style={styles.placeResultName}>
+                          {result.name}
+                        </Text>
+                        {address && result.name !== address && (
+                          <Text numberOfLines={1} style={styles.placeResultAddress}>
+                            {address}
+                          </Text>
+                        )}
+                      </Pressable>
+                    );
+                  },
                 )}
               </ScrollView>
             )}
@@ -2136,14 +2356,14 @@ export function ScheduleRouteMapStep({
         ) : null}
       </View>
 
-      {!selectionMode || hasMapSelection ? (
+      {!selectionMode || showMapSelectionSheet ? (
       <Animated.View
         style={[
           styles.routeSheet,
 
           {
             height:
-              sheetHeight,
+              activeSheetHeight,
           },
 
           {
@@ -2174,18 +2394,9 @@ export function ScheduleRouteMapStep({
             styles.routeSheetContent
           }
         >
-          {hasMapSelection ? (
+          {showMapSelectionSheet ? (
             <>
-              {isReverseGeocoding ? (
-                <Text
-                  style={
-                    styles.placeResultStatus
-                  }
-                >
-                  선택한 위치의 주소를
-                  확인하고 있습니다.
-                </Text>
-              ) : mapSelectionError ? (
+              {mapSelectionError ? (
                 <Text
                   style={[
                     styles.placeResultStatus,
@@ -2198,66 +2409,105 @@ export function ScheduleRouteMapStep({
                 </Text>
               ) : null}
 
-              <ScrollView
-                keyboardShouldPersistTaps="handled"
-                showsVerticalScrollIndicator
-                style={
-                  styles.mapSelectionList
-                }
+              <View
+                style={[
+                  styles.mapSelectionListWrap,
+                  { height: pinListViewportHeight },
+                ]}
               >
-                {mapSelectedResults.map(
-                  (result, index) => {
-                    const isSelected =
-                      index ===
-                      selectedMapResultIndex;
+                <ScrollView
+                  contentContainerStyle={
+                    isPinListScrollable ? styles.mapSelectionScrollContent : undefined
+                  }
+                  keyboardShouldPersistTaps="handled"
+                  onContentSizeChange={(_, contentHeight) => {
+                    if (Number.isFinite(contentHeight) && contentHeight > 0) {
+                      setMapSelectionContentHeight(contentHeight);
+                    }
+                  }}
+                  onLayout={(event) => {
+                    const nextHeight = event?.nativeEvent?.layout?.height;
+                    if (Number.isFinite(nextHeight) && nextHeight > 0) {
+                      setMapSelectionViewportHeight(nextHeight);
+                    }
+                  }}
+                  onScroll={(event) => {
+                    const offsetY = event?.nativeEvent?.contentOffset?.y;
+                    if (Number.isFinite(offsetY)) {
+                      setMapSelectionScrollOffset(offsetY);
+                    }
+                  }}
+                  ref={mapSelectionScrollRef}
+                  scrollEnabled={isPinListScrollable}
+                  scrollEventThrottle={16}
+                  showsVerticalScrollIndicator={false}
+                  style={
+                    styles.mapSelectionList
+                  }
+                >
+                  {mapSelectedResults.map(
+                    (result, index) => {
+                      const isSelected =
+                        index ===
+                        selectedMapResultIndex;
+                      const { address } = result;
 
-                    return (
-                      <Pressable
-                        accessibilityRole="button"
-                        key={
-                          result.id ??
-                          `${result.name}-${result.address}-${result.roadAddress}-${index}`
-                        }
-                        onPress={() =>
-                          setSelectedMapResultIndex(
-                            index,
-                          )
-                        }
-                        style={[
-                          styles.placeResultRow,
-                          isSelected &&
-                            styles.mapSelectedResultRow,
-                        ]}
-                      >
-                        <Text
-                          numberOfLines={
-                            1
+                      return (
+                        <Pressable
+                          accessibilityRole="button"
+                          key={`${result.id ?? result.name}-${address}-${index}`}
+                          onPress={() =>
+                            setSelectedMapResultIndex(
+                              index,
+                            )
                           }
-                          style={
-                            styles.placeResultName
-                          }
+                          style={[
+                            styles.placeResultRow,
+                            styles.mapSelectionResultRow,
+                            isSelected &&
+                              styles.mapSelectedResultRow,
+                          ]}
                         >
-                          {result.name ||
-                            result.roadAddress ||
-                            result.address}
-                        </Text>
+                          <Text
+                            numberOfLines={
+                              1
+                            }
+                            style={
+                              styles.placeResultName
+                            }
+                          >
+                            {result.name || address}
+                          </Text>
 
-                        <Text
-                          numberOfLines={
-                            1
-                          }
-                          style={
-                            styles.placeResultAddress
-                          }
-                        >
-                          {result.roadAddress ||
-                            result.address}
-                        </Text>
-                      </Pressable>
-                    );
-                  },
-                )}
-              </ScrollView>
+                          {result.name && result.name !== address && (
+                            <Text numberOfLines={1} style={styles.placeResultAddress}>
+                              {address}
+                            </Text>
+                          )}
+                        </Pressable>
+                      );
+                    },
+                  )}
+                </ScrollView>
+                {isPinListScrollable ? (
+                  <View
+                    accessibilityLabel="업체 목록 스크롤바"
+                    pointerEvents="none"
+                    style={styles.mapSelectionScrollbarTrack}
+                    testID="pin-selection-scrollbar"
+                  >
+                    <View
+                      style={[
+                        styles.mapSelectionScrollbarThumb,
+                        {
+                          height: pinScrollbarThumbHeight,
+                          transform: [{ translateY: pinScrollbarThumbTop }],
+                        },
+                      ]}
+                    />
+                  </View>
+                ) : null}
+              </View>
             </>
           ) : (
             <>
@@ -2298,13 +2548,7 @@ export function ScheduleRouteMapStep({
                   "origin",
                 )
               }
-              placeholder={
-                isLoadingCurrentAddress
-                  ? "현재 주소 불러오는 중..."
-                  : currentAddressError
-                    ? "출발지 입력"
-                    : "출발지 입력"
-              }
+              placeholder="출발지 입력"
               placeholderTextColor={
                 colors.gray06
               }
@@ -2356,11 +2600,7 @@ export function ScheduleRouteMapStep({
                   "destination",
                 )
               }
-              placeholder={
-                isLoadingCurrentAddress
-                  ? "현재 주소 불러오는 중..."
-                  : "도착지 입력"
-              }
+              placeholder="도착지 입력"
               placeholderTextColor={
                 colors.gray06
               }
@@ -2375,20 +2615,6 @@ export function ScheduleRouteMapStep({
             />
           </Pressable>
 
-          {currentAddressError &&
-          !getRoutePlaceText(
-            origin,
-          ) ? (
-            <Text
-              style={
-                styles.currentAddressError
-              }
-            >
-              {
-                currentAddressError
-              }
-            </Text>
-          ) : null}
             </>
           )}
         </View>
@@ -2435,13 +2661,6 @@ export function ScheduleRouteMapStep({
           }
         >
           {isMapLoading && <MapLoadingOverlay />}
-          {isMapReady && (currentLocationError || isLoadingCurrentLocation) ? (
-            <Text accessibilityLiveRegion="polite" style={styles.currentLocationStatus}>
-              {currentLocationError
-                ? `위치 조회 실패: ${currentLocationError}${!hasInteractedWithMapRef.current ? " 자동으로 다시 시도합니다." : ""}`
-                : "현 위치를 불러오는 중"}
-            </Text>
-          ) : null}
           <Pressable
             accessibilityRole="button"
             onPress={onAddressListPress}
@@ -2459,6 +2678,30 @@ export function ScheduleRouteMapStep({
           </Pressable>
         </View>
       )}
+      <Modal
+        animationType="fade"
+        onRequestClose={() => setIsLocationConsentVisible(false)}
+        transparent
+        visible={isLocationConsentVisible}
+      >
+        <View style={styles.decisionOverlay}>
+          <View accessibilityViewIsModal style={styles.decisionCard}>
+            <Text accessibilityRole="header" style={styles.decisionTitle}>현재 위치 사용</Text>
+            <Text style={styles.decisionMessage}>
+              경로 설정 지도가 현재 위치를 따라갑니다. 지도를 직접 움직이면 현재 위치만 표시합니다. 아이콘을 다시 누르면 현재 위치 사용이 꺼집니다.
+            </Text>
+            <View style={styles.decisionActions}>
+              <Pressable accessibilityRole="button" onPress={() => setIsLocationConsentVisible(false)}
+                style={styles.decisionSecondaryButton}>
+                <Text style={styles.decisionSecondaryButtonText}>나중에</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" onPress={acceptLocationConsent} style={styles.decisionPrimaryButton}>
+                <Text style={styles.decisionPrimaryButtonText}>동의하고 사용</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -2473,23 +2716,8 @@ export function ScheduleRouteResultStep({
   onRouteSelect,
   scheduleType = "NORMAL",
 }) {
-  const [
-    origin,
-    setOrigin,
-  ] = useState(
-    createRoutePlace(
-      initialOrigin,
-    ),
-  );
-
-  const [
-    destination,
-    setDestination,
-  ] = useState(
-    createRoutePlace(
-      initialDestination,
-    ),
-  );
+  const [origin] = useState(() => createRoutePlace(initialOrigin));
+  const [destination] = useState(() => createRoutePlace(initialDestination));
 
   const [routes, setRoutes] =
     useState([]);
@@ -2637,25 +2865,7 @@ export function ScheduleRouteResultStep({
     scheduleType,
   ]);
 
-  const updateOriginText = (
-    value,
-  ) => {
-    setOrigin(
-      createRoutePlace(
-        value,
-      ),
-    );
-  };
 
-  const updateDestinationText = (
-    value,
-  ) => {
-    setDestination(
-      createRoutePlace(
-        value,
-      ),
-    );
-  };
 
   if (isLoadingRoutes) {
     return (
@@ -2862,14 +3072,14 @@ export function ScheduleRouteResultStep({
         transparent
         visible={isNightOnlyNoticeVisible}
       >
-        <View style={styles.nightOnlyNoticeOverlay}>
-          <View style={styles.nightOnlyNoticeCard}>
-            <Text style={styles.nightOnlyNoticeTitle}>심야버스 경로 안내</Text>
-            <Text style={styles.nightOnlyNoticeMessage}>
+        <View style={styles.decisionOverlay}>
+          <View style={styles.decisionCard}>
+            <Text style={styles.decisionTitle}>심야버스 경로 안내</Text>
+            <Text style={styles.decisionMessage}>
               이 경로는 심야버스로 이동 가능한 경로예요.{"\n"}
               첫차·막차 알림 대신 원하는 도착 시간을 기준으로 알림을 받아보시겠어요?
             </Text>
-            <View style={styles.nightOnlyNoticeActions}>
+            <View style={styles.decisionActions}>
               <Pressable
                 accessibilityRole="button"
                 onPress={() => {
@@ -2883,16 +3093,16 @@ export function ScheduleRouteResultStep({
                     destinationPlace: destination,
                   });
                 }}
-                style={styles.nightOnlyPrimaryButton}
+                style={styles.decisionPrimaryButton}
               >
-                <Text style={styles.nightOnlyPrimaryButtonText}>내 일정 알림 설정하기</Text>
+                <Text style={styles.decisionPrimaryButtonText}>내 일정 알림 설정하기</Text>
               </Pressable>
               <Pressable
                 accessibilityRole="button"
                 onPress={() => setIsNightOnlyNoticeVisible(false)}
-                style={styles.nightOnlySecondaryButton}
+                style={styles.decisionSecondaryButton}
               >
-                <Text style={styles.nightOnlySecondaryButtonText}>닫기</Text>
+                <Text style={styles.decisionSecondaryButtonText}>닫기</Text>
               </Pressable>
             </View>
           </View>
@@ -2943,7 +3153,7 @@ function ScheduleAlarmFinalStep({
     reminders,
     setReminders,
   ] = useState(() => {
-    const offsets = (initialReminderOffsetMinutes ?? [10]).map(Number);
+    const offsets = (initialReminderOffsetMinutes ?? getDefaultReminderOffsets?.() ?? [1]).map(Number);
     return Object.fromEntries([1, 3, 5, 10, 15, 30, 60, ...offsets].map((minute) =>
       [minute, offsets.includes(minute)],
     ));
@@ -2974,8 +3184,8 @@ function ScheduleAlarmFinalStep({
   const selectedRouteName =
     routeName.trim() ||
     [
-      route?.originAddress,
-      route?.destinationAddress,
+      getRoutePlaceText(routePlaces?.origin).trim() || route?.originAddress,
+      getRoutePlaceText(routePlaces?.destination).trim() || route?.destinationAddress,
     ]
       .filter(Boolean)
       .join("-") ||
@@ -3056,16 +3266,7 @@ function ScheduleAlarmFinalStep({
         )}분 전 알림`
       : "알림 시간 선택";
 
-  const finalInfoText =
-    `${formattedArrivalTime}까지 도착하실 수 있도록`;
 
-  const finalInfoSubText =
-    selectedReminderOffsets.length > 0
-      ? `예상 출발 시간 ${selectedReminderOffsets[0]}분 전인 ${getFormattedStartTime(
-          arrivalTime,
-          displayDuration + Number(selectedReminderOffsets[0]),
-        )}에 알려드릴게요.`
-      : "알림 시간을 선택하면 출발 전 알림을 알려드릴게요.";
   const finalInfoRealTimeText =
     selectedReminderOffsets.length > 0
       ? `실시간 교통정보를 반영해 출발 적정 시간을 확인하고, ${selectedReminderOffsets
@@ -3144,8 +3345,9 @@ function ScheduleAlarmFinalStep({
           routeDetails: JSON.stringify(createScheduleRouteDetails(route, routePlaces)),
         };
         const isEditing = notificationId !== undefined && notificationId !== null && notificationId !== "";
+        const baselineValues = initialValues?.originalValues ?? initialValues;
         const payload = isEditing
-          ? getArrivalNotificationPatch(initialValues, values)
+          ? getArrivalNotificationPatch(baselineValues, values)
           : values;
         if (Object.keys(payload).length > 0) {
           await saveArrivalNotification({ id: notificationId, payload });
@@ -3172,7 +3374,11 @@ function ScheduleAlarmFinalStep({
         onBackPress={
           onBackPress
         }
-        title="알림 추가"
+        title={
+          notificationId !== undefined && notificationId !== null && notificationId !== ""
+            ? "경로 및 시간 재설정"
+            : "알림 추가"
+        }
         titleStyle={
           styles.headerTitle
         }
@@ -4131,26 +4337,6 @@ function ChevronDownIcon() {
   );
 }
 
-function HeaderBackIcon() {
-  return (
-    <Svg
-      height={24}
-      viewBox="0 0 24 24"
-      width={24}
-    >
-      <Path
-        d="M15 5 8 12l7 7"
-        fill="none"
-        stroke={
-          colors.gray07
-        }
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth={2.2}
-      />
-    </Svg>
-  );
-}
 
 function ChevronRightIcon() {
   return (
@@ -4213,39 +4399,7 @@ function SearchIcon() {
   );
 }
 
-function WalkIcon() {
-  return (
-    <Svg
-      height={11}
-      viewBox="0 0 12 12"
-      width={11}
-    >
-      <Path
-        d="M6 3.5a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8Zm-.6.6L3.7 6.1c-.2.2-.2.6.1.8.2.2.6.2.8-.1l.9-1.1.8 1.1-1.3 3c-.1.3 0 .7.3.8.3.1.7 0 .8-.3l1.1-2.5 1.2 1.5c.2.3.6.3.8.1.3-.2.3-.6.1-.8L7.8 6.7 7 4.8l.9.6c.3.2.6.1.8-.1.2-.3.1-.6-.1-.8L7 3.4c-.5-.3-1.1-.1-1.6.7Z"
-        fill={
-          colors.white
-        }
-      />
-    </Svg>
-  );
-}
 
-function BusIconPlain() {
-  return (
-    <Svg
-      height={13}
-      viewBox="0 0 16 16"
-      width={13}
-    >
-      <Path
-        d="M4.2 1.5h7.6c1.1 0 2 .9 2 2v7.4c0 .9-.6 1.7-1.4 1.9v1.1c0 .3-.3.6-.6.6h-.7c-.3 0-.6-.3-.6-.6v-1H5.5v1c0 .3-.3.6-.6.6h-.7c-.3 0-.6-.3-.6-.6v-1.1c-.8-.3-1.4-1-1.4-1.9V3.5c0-1.1.9-2 2-2Zm.4 2.2v3.7h6.8V3.7H4.6Zm1 7.4a1.1 1.1 0 1 0 0-2.2 1.1 1.1 0 0 0 0 2.2Zm4.8-1.1a1.1 1.1 0 1 0 2.2 0 1.1 1.1 0 0 0-2.2 0Z"
-        fill={
-          colors.white
-        }
-      />
-    </Svg>
-  );
-}
 
 const styles =
   StyleSheet.create({
@@ -4260,6 +4414,14 @@ const styles =
       overflow: "hidden",
       backgroundColor:
         colors.gray03,
+    },
+
+    routeMapLayer: {
+      flex: 1,
+    },
+
+    routeMapHidden: {
+      display: "none",
     },
 
     header: {
@@ -4396,7 +4558,8 @@ const styles =
 
     textInput: {
       display: "flex",
-      width: 328,
+      width: "100%",
+      alignSelf: "stretch",
       height: 54,
       marginTop: 12,
       padding: 16,
@@ -4416,7 +4579,8 @@ const styles =
 
     timeInput: {
       display: "flex",
-      width: 328,
+      width: "100%",
+      alignSelf: "stretch",
       height: 54,
       marginTop: 12,
       padding: 16,
@@ -4662,10 +4826,16 @@ const styles =
       color: colors.white,
     },
 
-    placeSearchBox: {
-      height: 46,
+    mapSearchRow: {
+      flexDirection: "row",
+      gap: 8,
       marginTop: 8,
       marginHorizontal: 24,
+    },
+
+    placeSearchBox: {
+      flex: 1,
+      height: 46,
       paddingHorizontal: 14,
       flexDirection: "row",
       alignItems: "center",
@@ -4687,6 +4857,7 @@ const styles =
 
     placeSearchInput: {
       flex: 1,
+      minWidth: 0,
       height: "100%",
       marginLeft: 10,
       paddingVertical: 0,
@@ -4773,12 +4944,14 @@ const styles =
 
     currentLocationStatus: {
       ...typography.caption01M,
-      color: colors.point,
-      fontStyle: "normal",
-      lineHeight: 19.2,
-      letterSpacing: -0.12,
-      marginBottom: 7,
-      textAlign: "center",
+      alignSelf: "flex-end",
+      marginHorizontal: 24,
+      marginTop: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 8,
+      backgroundColor: colors.white,
+      color: colors.gray08,
     },
 
     mapAddressListButton: {
@@ -4852,6 +5025,8 @@ const styles =
     },
 
     routeField: {
+      width: "100%",
+      alignSelf: "stretch",
       height: 46,
       marginBottom: 8,
       borderWidth: 1,
@@ -4868,6 +5043,9 @@ const styles =
     },
 
     routeFieldInput: {
+      flex: 1,
+      width: "100%",
+      minWidth: 0,
       height: "100%",
       paddingHorizontal: 14,
       paddingVertical: 0,
@@ -4878,22 +5056,40 @@ const styles =
       color: colors.gray09,
     },
 
-    /*
-     * ?꾩옱 二쇱냼 API ?ㅻ쪟 ?쒖떆
-     */
-    currentAddressError: {
-      marginTop: 0,
-      marginBottom: 6,
-      fontFamily: "SUIT",
-      fontSize: 11,
-      fontWeight: "600",
-      lineHeight: 15.4,
-      color: "#D14343",
+    mapSelectionListWrap: {
+      position: "relative",
+      width: "100%",
+      minHeight: 0,
     },
 
     mapSelectionList: {
       flex: 1,
       minHeight: 0,
+    },
+
+    mapSelectionScrollContent: {
+      paddingRight: 12,
+    },
+
+    mapSelectionResultRow: {
+      height: 64,
+    },
+
+    mapSelectionScrollbarTrack: {
+      position: "absolute",
+      top: 6,
+      bottom: 6,
+      right: 2,
+      width: 4,
+      borderRadius: 2,
+      backgroundColor: colors.gray03,
+      overflow: "hidden",
+    },
+
+    mapSelectionScrollbarThumb: {
+      width: 4,
+      borderRadius: 2,
+      backgroundColor: colors.gray06,
     },
 
     mapSelectedResultRow: {
@@ -5017,7 +5213,7 @@ const styles =
       color: colors.gray07,
     },
 
-    nightOnlyNoticeOverlay: {
+    decisionOverlay: {
       flex: 1,
       alignItems: "center",
       justifyContent: "center",
@@ -5025,7 +5221,7 @@ const styles =
       backgroundColor: "rgba(52, 56, 59, 0.28)",
     },
 
-    nightOnlyNoticeCard: {
+    decisionCard: {
       width: "100%",
       maxWidth: 360,
       padding: 24,
@@ -5034,7 +5230,7 @@ const styles =
       elevation: 3,
     },
 
-    nightOnlyNoticeTitle: {
+    decisionTitle: {
       fontFamily: "SUIT",
       fontSize: 18,
       fontWeight: "700",
@@ -5042,7 +5238,7 @@ const styles =
       color: colors.gray08,
     },
 
-    nightOnlyNoticeMessage: {
+    decisionMessage: {
       marginTop: 12,
       fontFamily: "SUIT",
       fontSize: 15,
@@ -5050,13 +5246,13 @@ const styles =
       color: colors.gray07,
     },
 
-    nightOnlyNoticeActions: {
+    decisionActions: {
       flexDirection: "row",
       gap: 8,
       marginTop: 24,
     },
 
-    nightOnlySecondaryButton: {
+    decisionSecondaryButton: {
       flex: 1,
       minHeight: 44,
       alignItems: "center",
@@ -5065,14 +5261,14 @@ const styles =
       backgroundColor: colors.gray02,
     },
 
-    nightOnlySecondaryButtonText: {
+    decisionSecondaryButtonText: {
       fontFamily: "SUIT",
       fontSize: 14,
       fontWeight: "700",
       color: colors.gray07,
     },
 
-    nightOnlyPrimaryButton: {
+    decisionPrimaryButton: {
       flex: 1.6,
       minHeight: 44,
       alignItems: "center",
@@ -5081,7 +5277,7 @@ const styles =
       backgroundColor: colors.main,
     },
 
-    nightOnlyPrimaryButtonText: {
+    decisionPrimaryButtonText: {
       fontFamily: "SUIT",
       fontSize: 14,
       fontWeight: "700",
@@ -5097,12 +5293,6 @@ const styles =
     },
     routeResultList: { paddingBottom: 24, gap: 16 },
     routeResultCard: { paddingBottom: 20, borderBottomWidth: 1, borderBottomColor: colors.gray04 },
-    resultStopLine: {
-      position: "absolute",
-      left: 11,
-      top: 12,
-      zIndex: 0,
-    },
 
     routeStatusBox: {
       minHeight: 180,
@@ -5195,7 +5385,7 @@ const styles =
     },
 
     routeTimeline: {
-      height: 16,
+      height: 20,
       marginTop: 14,
       flexDirection: "row",
       alignItems: "center",
@@ -5205,135 +5395,20 @@ const styles =
         colors.gray04,
     },
 
-    routeTimelineSegment: {
-      height: "100%",
-      flexDirection: "row",
-      alignItems: "center",
-      minWidth: 0,
-    },
 
-    routeWalkSegment: {
-      flex: 1.1,
-    },
 
-    routeBusSegment: {
-      flex: 1.05,
-      borderRadius: 10,
-      backgroundColor:
-        colors.bus,
-    },
 
-    routeWalkIcon: {
-      width: 18,
-      height: 18,
-      alignItems: "center",
-      justifyContent:
-        "center",
-      borderRadius: 9,
-      backgroundColor:
-        colors.gray06,
-    },
 
-    routeBusIcon: {
-      width: 18,
-      height: 18,
-      alignItems: "center",
-      justifyContent:
-        "center",
-      borderRadius: 9,
-      backgroundColor:
-        colors.bus,
-    },
 
-    routeTimelineTextWrap: {
-      flex: 1,
-      minWidth: 0,
-      alignItems: "center",
-      justifyContent:
-        "center",
-    },
 
-    routeTimelineText: {
-      fontFamily: "SUIT",
-      fontSize: 12,
-      fontStyle: "normal",
-      fontWeight: "500",
-      lineHeight: 19.2,
-      letterSpacing: -0.12,
-      textAlign: "center",
-      color: colors.gray07,
-    },
 
-    routeTimelineTextOn: {
-      fontFamily: "SUIT",
-      fontSize: 12,
-      fontStyle: "normal",
-      fontWeight: "500",
-      lineHeight: 19.2,
-      letterSpacing: -0.12,
-      textAlign: "center",
-      color: colors.white,
-    },
 
-    routeDivider: {
-      height: 1,
-      marginTop: 14,
-      marginBottom: 14,
-      backgroundColor:
-        colors.gray03,
-    },
 
-    routeBusInfo: {
-      flexDirection: "row",
-      alignItems: "center",
-    },
 
-    routeBusBadge: {
-      width: 22,
-      height: 22,
-      marginRight: 7,
-      alignItems: "center",
-      justifyContent:
-        "center",
-      borderRadius: 11,
-      backgroundColor:
-        colors.bus,
-    },
 
-    routeBusNumber: {
-      fontFamily: "SUIT",
-      fontSize: 18,
-      fontStyle: "normal",
-      fontWeight: "600",
-      lineHeight: 18,
-      letterSpacing: -0.18,
-      color: colors.gray09,
-    },
 
-    routeBusDirection: {
-      fontFamily: "SUIT",
-      fontSize: 13,
-      fontStyle: "normal",
-      fontWeight: "500",
-      lineHeight: 18.2,
-      letterSpacing: -0.13,
-      color: colors.gray06,
-    },
 
-    routeBusDirectionRow: {
-      marginLeft: 6,
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 4,
-      minWidth: 0,
-      flexShrink: 1,
-    },
 
-    routeStops: {
-      marginTop: 12,
-      gap: 11,
-      position: "relative",
-    },
 
     routeAlarmButton: {
       flexDirection: "row",
@@ -5393,12 +5468,6 @@ const styles =
         "flex-start",
     },
 
-    finalBusInfo: {
-      flex: 1,
-      minWidth: 0,
-      flexDirection: "row",
-      alignItems: "center",
-    },
 
     finalTotalTime: {
       flexDirection: "row",
@@ -5415,7 +5484,7 @@ const styles =
     },
 
     finalRouteTimeline: {
-      height: 16,
+      height: 20,
       marginTop: 18,
     },
 
@@ -5701,8 +5770,8 @@ const styles =
     },
 
     registrationErrorCard: {
-      width: 328,
-      maxWidth: "100%",
+      width: "100%",
+      maxWidth: 328,
       paddingTop: 24,
       paddingHorizontal: 24,
       paddingBottom: 16,

@@ -1,5 +1,6 @@
 package com.oneta.app
 
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 
@@ -17,6 +18,18 @@ class MainActivity : ReactActivity() {
     // This is required for expo-splash-screen.
     setTheme(R.style.AppTheme);
     super.onCreate(null)
+    OnetaAlarmNotifier.cancelBackgroundNotification(this)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    OnetaAlarmNotifier.cancelBackgroundNotification(this)
+  }
+
+  override fun onResume() {
+    super.onResume()
+    OnetaAlarmNotifier.cancelBackgroundNotification(this)
   }
 
   /**

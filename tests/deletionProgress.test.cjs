@@ -40,7 +40,7 @@ function fixture(file, mocks = {}, globals = {}) {
   });
   vm.runInNewContext(code, { exports, AbortController, console, ...globals, require: name =>
     name === 'react' ? react : name === 'react-native' ? native :
-    name.endsWith('/theme') ? { colors: {}, typography: {}, layout: {} } :
+    name.endsWith('/theme') ? { colors: { gray05: '#D9E2E9', gray07: '#8F9CA7' }, typography: {}, layout: {} } :
     name.endsWith('/DeletionProgressModal') ? { DeletionProgressModal: 'DeletionProgressModal' } :
     name.endsWith('/accessibility') ? { blurActiveElement() {} } : mocks[name] ?? {} });
   const Component = Object.values(exports).find(value => typeof value === 'function');
@@ -64,6 +64,35 @@ function deferred() {
   const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; });
   return { promise, resolve, reject };
 }
+
+test('each alarm section matches the add icon when deletion mode is off and the row trash icon when it is on', () => {
+  const f = fixture('src/screens/home/custom-alarm/CustomAlarmScreen.js', {
+    '../../../../assets/images/trash.svg': 'TrashIcon',
+    '../../../api/homeCache': { homeCacheKeys: {}, readHomeCache: (_, fallback) => fallback },
+  });
+  const garage = '차고지 출발 알림';
+  const schedule = '내 일정 알림';
+  const button = (title) => {
+    const header = find(f.render(), node => node.props.title === title && node.props.onEditPress);
+    return find(header.type(header.props), node => node.props.accessibilityLabel === `${title} 삭제 모드`);
+  };
+  const check = (title, active) => {
+    const toggle = button(title);
+    assert.equal(toggle.props.accessibilityState.selected, active);
+    assert.equal(find(toggle, node => node.type === 'TrashIcon').props.color, active ? '#8F9CA7' : '#D9E2E9');
+  };
+  check(garage, false);
+  check(schedule, false);
+  button(garage).props.onPress();
+  check(garage, true);
+  check(schedule, false);
+  button(schedule).props.onPress();
+  check(garage, true);
+  check(schedule, true);
+  button(garage).props.onPress();
+  check(garage, false);
+  check(schedule, true);
+});
 
 test('deletion dots cycle . .. ... . and stop on close/unmount', () => {
   let tick, cleared = 0;

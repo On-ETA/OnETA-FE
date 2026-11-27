@@ -4,7 +4,7 @@ const vm = require('node:vm');
 const babel = require('@babel/core');
 const { test } = require('node:test');
 function renderer() {
-  const slots = [], effects = []; let cursor = 0;
+  const componentSlots = new Map(), effects = []; let slots, cursor = 0;
   const react = {
     createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
     useMemo: fn => fn(), useRef: value => slots[cursor++] ??= { current: value },
@@ -16,7 +16,17 @@ function renderer() {
         effects.push(() => { slots[index].cleanup?.(); slots[index].cleanup = fn(); });
       } },
   };
-  return { react, render(Component, props) { cursor = 0; return Component(props); }, flush() { effects.splice(0).forEach(fn => fn()); }, unmount() { slots.forEach(slot => slot?.cleanup?.()); } };
+  return {
+    react,
+    render(Component, props) {
+      if (!componentSlots.has(Component)) componentSlots.set(Component, []);
+      slots = componentSlots.get(Component);
+      cursor = 0;
+      return Component(props);
+    },
+    flush() { effects.splice(0).forEach(fn => fn()); },
+    unmount() { for (const state of componentSlots.values()) state.forEach(slot => slot?.cleanup?.()); },
+  };
 }
 function load(file, mocks, globals = {}) {
   const exports = {};
@@ -54,6 +64,51 @@ for (const type of ['NORMAL', 'FIRST_TRANSIT', 'LAST_TRANSIT']) {
     assert.equal(f.render().type, 'DelayedLoading'); f.view.unmount();
   });
 }
+
+test('schedule registration uses selected place names in the default route title and saves their addresses and coordinates', async () => {
+  const routePlaces = {
+    origin: { name: '서울역', address: '서울 중구 한강대로 405', x: 126.9707, y: 37.5559 },
+    destination: { name: '서울시청', address: '서울 중구 세종대로 110', x: 126.9784, y: 37.5666 },
+  };
+  const selectedRoute = {
+    originAddress: routePlaces.origin.address,
+    destinationAddress: routePlaces.destination.address,
+    segments: [],
+  };
+  for (const [routeName, expectedName] of [['', '서울역-서울시청'], [' 오전 일정 ', '오전 일정']]) {
+    const view = renderer();
+    const saved = [];
+    const { ScheduleAlarmAddScreen } = load('src/screens/home/custom-alarm/ScheduleAlarmAddScreen.js', {
+      react: view.react,
+      'react-native': {
+        View: 'View', Text: 'Text', ScrollView: 'ScrollView', Pressable: 'Pressable',
+        Platform: { select: value => value.default }, StyleSheet: { create: value => value },
+      },
+      '../../../api/notifications/arrival': { saveArrivalNotification: async ({ payload }) => { saved.push(payload); } },
+      '../../../utils/routeSegments': { normalizeTimelineSegments: segments => segments },
+      '../../../utils/routeSetupPlaces': load('src/utils/routeSetupPlaces.js', {}),
+      '../../../hooks/useAndroidBackPress': { useAndroidBackPress() {} },
+      '../../../theme': { colors: {}, typography: {}, layout: {} },
+    });
+    const wrapper = view.render(ScheduleAlarmAddScreen, {
+      initialStep: 'alarmFinal',
+      initialValues: { selectedRoute, routeName, routePlaces },
+    });
+    const [step] = wrapper.children;
+    const screen = view.render(step.type, step.props);
+    await find(screen, node => node.type === 'Pressable' && text(node) === '저장').props.onPress();
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].routeName, expectedName);
+    const details = JSON.parse(saved[0].routeDetails);
+    assert.equal(details.origin, routePlaces.origin.name);
+    assert.equal(details.destination, routePlaces.destination.name);
+    assert.deepEqual(
+      [details.originAddress, details.originX, details.originY, details.destinationAddress, details.destX, details.destY],
+      [routePlaces.origin.address, routePlaces.origin.x, routePlaces.origin.y,
+        routePlaces.destination.address, routePlaces.destination.x, routePlaces.destination.y],
+    );
+  }
+});
 
 function delayedFixture() {
   const view = renderer(), timers = new Map(); let now = 0, id = 0;

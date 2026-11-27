@@ -19,12 +19,22 @@ const CACHE_MISS = Symbol("cache-miss");
 
 const requiredPreloadCacheKeys = [
   homeCacheKeys.addresses,
+  homeCacheKeys.depotNotifications,
   homeCacheKeys.scheduleNotifications,
   homeCacheKeys.firstTransitNotifications,
   homeCacheKeys.lastTransitNotifications,
-  homeCacheKeys.depotNotifications,
   homeCacheKeys.myPage,
 ];
+
+export function prefetchCustomAlarms({ revalidateCached = false, signal } = {}) {
+  const hasDepotCache = Array.isArray(readHomeCache(homeCacheKeys.depotNotifications));
+  const hasScheduleCache = Array.isArray(readHomeCache(homeCacheKeys.scheduleNotifications));
+
+  return Promise.allSettled([
+    getMyDepotNotifications({ forceRefresh: revalidateCached && hasDepotCache, signal }),
+    getArrivalNotifications({ forceRefresh: revalidateCached && hasScheduleCache, signal }),
+  ]);
+}
 
 async function hasRequiredPreloadCache() {
   const cachedValues = await Promise.all(
@@ -34,14 +44,6 @@ async function hasRequiredPreloadCache() {
   );
 
   return cachedValues.every((value) => value !== CACHE_MISS);
-}
-
-export function getCachedFirstLastRoute() {
-  return readHomeCache(homeCacheKeys.firstLastRoute, null);
-}
-
-export function getCachedFirstLastRouteAsync() {
-  return readHomeCacheAsync(homeCacheKeys.firstLastRoute, null);
 }
 
 export async function cancelHomePreload() {
@@ -72,10 +74,10 @@ export async function preloadHomeCache({ reset = false, signal } = {}) {
     }
 
     if (controller.signal.aborted) return;
-    await getCachedFirstLastRouteAsync();
-    if (controller.signal.aborted) return;
     const results = await Promise.allSettled([
       getAddresses({ forceRefresh: true, signal: controller.signal }),
+      getMyDepotNotifications({ forceRefresh: reset, signal: controller.signal }),
+      getArrivalNotifications({ forceRefresh: reset, signal: controller.signal }),
       getTransitNotifications({
         forceRefresh: true,
         scheduleType: TRANSIT_SCHEDULE_TYPES.first,
@@ -86,8 +88,6 @@ export async function preloadHomeCache({ reset = false, signal } = {}) {
         scheduleType: TRANSIT_SCHEDULE_TYPES.last,
         signal: controller.signal,
       }),
-      getArrivalNotifications({ forceRefresh: true, signal: controller.signal }),
-      getMyDepotNotifications({ forceRefresh: true, signal: controller.signal }),
       getMyPage({ forceRefresh: true, signal: controller.signal }),
     ]);
     const failure = results.find((result) => result.status === "rejected");

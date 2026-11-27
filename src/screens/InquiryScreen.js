@@ -32,13 +32,26 @@ export function InquiryScreen({ onBackPress }) {
       return;
     }
 
+    const trimmedTitle = title.trim();
+    const trimmedContent = content.trim();
+
+    if (!trimmedTitle) {
+      setErrorMessage("제목을 입력해주세요.");
+      return;
+    }
+
+    if (!trimmedContent) {
+      setErrorMessage("문의 내용을 입력해주세요.");
+      return;
+    }
+
     setErrorMessage("");
     setIsSubmitting(true);
 
     try {
       await sendInquiry({
-        title: title.trim(),
-        content: content.trim(),
+        title: trimmedTitle,
+        content: trimmedContent,
       });
 
       setIsSuccessModalVisible(true);
@@ -255,7 +268,8 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(52, 56, 59, 0.32)",
   },
   modalCard: {
-    width: 328,
+    width: "100%",
+    maxWidth: 328,
     paddingTop: 24,
     paddingHorizontal: 24,
     paddingBottom: 16,

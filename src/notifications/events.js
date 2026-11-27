@@ -130,9 +130,15 @@ export function invalidateNotifications(message, { persist = false } = {}) {
     return Promise.resolve([]);
   }
   if (!getAccessToken()) return Promise.resolve([]);
-  const receiptKey = message.messageId && `${getAuthSessionId?.()}:${message.data?.type}:${message.messageId}`;
+  // The depot sender provides the user bus ID in place of an explicit type.
+  const data = message.data;
+  const normalizedMessage = !data?.type && typeof data?.user_bus_id === "string" && data.user_bus_id.trim()
+    ? { ...message, data: { ...data, type: FCM_NOTIFICATION_TYPES.depot } }
+    : message;
+  const receiptKey = normalizedMessage.messageId
+    && `${getAuthSessionId?.()}:${normalizedMessage.data?.type}:${normalizedMessage.messageId}`;
   if (receiptKey && receipts.has(receiptKey)) return receipts.get(receiptKey);
-  const refresh = refreshMessage(message, persist);
+  const refresh = refreshMessage(normalizedMessage, persist);
   if (receiptKey) {
     receipts.set(receiptKey, refresh);
     refresh.then(results => {

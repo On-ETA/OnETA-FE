@@ -93,8 +93,8 @@
 ```
 */
 import { getAccessToken } from "../auth/tokens";
-import { requestJson } from "../client";
 import { homeCacheKeys, readHomeCache, writeHomeCache } from "../homeCache";
+import { requestMyPageApiJson } from "./request";
 
 const NICKNAME_ENDPOINT = "/api/mypage/nickname";
 const NICKNAME_PATTERN = /^[A-Za-z0-9가-힣ㄱ-ㅎㅏ-ㅣ]+$/;
@@ -137,7 +137,7 @@ export async function changeNickname({
     throw error;
   }
 
-  const response = await requestJson({
+  const response = await requestMyPageApiJson({
     path: NICKNAME_ENDPOINT,
     method: "PATCH",
     body: {

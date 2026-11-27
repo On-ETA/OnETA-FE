@@ -11,6 +11,8 @@ export const routes = {
   changePassword: "ChangePassword",
   findPassword: "FindPassword",
   notifications: "Notifications",
+  notificationSettings: "NotificationSettings",
+  notificationDetail: "NotificationDetail",
   accountInfo: "AccountInfo",
   notices: "Notices",
   noticeDetail: "NoticeDetail",

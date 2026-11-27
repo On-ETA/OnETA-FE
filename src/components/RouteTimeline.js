@@ -42,7 +42,7 @@ const BUS_ICONS = {
   b_o: BOIcon,
 };
 
-function formatBusNumberLabel(busNumber) {
+function formatBusNumberLabel(busNumber, { isSubway = false } = {}) {
   const text = String(busNumber ?? "").trim();
 
   if (/\uC218\uC778\uBD84\uB2F9/.test(text)) {
@@ -54,7 +54,11 @@ function formatBusNumberLabel(busNumber) {
   }
 
   if (!text) {
-    return "버스";
+    return isSubway ? "지하철" : "버스";
+  }
+
+  if (isSubway || text.endsWith("선") || text.includes("철도")) {
+    return text;
   }
 
   return text.endsWith("번") || text.endsWith("호선") ? text : `${text}번`;
@@ -146,6 +150,7 @@ export function RouteTimeline({
                 segment.routeNumber ||
                 segment.busNumber ||
                 segment.raw?.transitName,
+              { isSubway: segmentColors.isSubway },
             );
             const isFirst = transitIndex === 0;
             const isLast = transitIndex === transitSegments.length - 1;
@@ -199,7 +204,7 @@ export function RouteTimeline({
 
 const styles = StyleSheet.create({
   timeline: {
-    height: 16,
+    height: 20,
     flexDirection: "row",
     alignItems: "center",
     overflow: "hidden",
@@ -313,6 +318,7 @@ const styles = StyleSheet.create({
   },
   textWrap: {
     flex: 1,
+    height: "100%",
     minWidth: 0,
     alignItems: "center",
     justifyContent: "center",
@@ -322,7 +328,9 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontStyle: "normal",
     fontWeight: "500",
-    lineHeight: 19.2,
+    lineHeight: 14,
+    includeFontPadding: false,
+    textAlignVertical: "center",
     letterSpacing: 0,
     textAlign: "center",
     color: colors.gray07,
@@ -332,7 +340,9 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontStyle: "normal",
     fontWeight: "500",
-    lineHeight: 19.2,
+    lineHeight: 14,
+    includeFontPadding: false,
+    textAlignVertical: "center",
     letterSpacing: 0,
     textAlign: "center",
     color: colors.white,

@@ -88,7 +88,7 @@
  }
 */
 import { getAccessToken } from "../auth/tokens";
-import { requestJson } from "../client";
+import { requestMyPageApiJson } from "./request";
 
 const PASSWORD_ENDPOINT = "/api/mypage/password";
 
@@ -132,7 +132,7 @@ export async function changePassword({
 
   const body = { currentPassword, newPassword, newPasswordConfirm };
 
-  const response = await requestJson({
+  const response = await requestMyPageApiJson({
     path: PASSWORD_ENDPOINT,
     method: "PATCH",
     body,

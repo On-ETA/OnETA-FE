@@ -18,6 +18,7 @@ import {
   NoticeDetailScreen,
   NoticesScreen,
   NotificationsScreen,
+  NotificationSettingsScreen,
   OnboardingScreen,
   OnboardingIntroScreen,
   WelcomeScreen,
@@ -31,6 +32,8 @@ import { createAppLinking, getPublicRouteFromPath } from "./linking";
 import { routes } from "./src/navigation/routes";
 import { consumeAuthReturnRoute } from "./src/navigation/authReturn";
 import { DeleteAccountScreen } from "./src/screens/DeleteAccountScreen";
+import { DepotNotificationDetailScreen } from "./src/screens/home/custom-alarm/CustomAlarmEditScreen";
+import { FirstLastRouteDetailScreen } from "./src/screens/home/first-last/FirstLastRouteDetailScreen";
 import {
   clearAuthTokens,
   extractAuthTokens,
@@ -39,12 +42,15 @@ import {
   setAuthTokens,
 } from "./src/api/auth/tokens";
 import { blurActiveElement } from "./src/utils/accessibility";
-import { clearHomeCacheAsync } from "./src/api/homeCache";
-import { cancelHomePreload, preloadHomeCache } from "./src/api/homePreload";
+import { clearHomeCacheAsync, hydrateHomeCache } from "./src/api/homeCache";
+import { cancelHomePreload, prefetchCustomAlarms, preloadHomeCache } from "./src/api/homePreload";
+import { loadCachedMapCenter } from "./src/utils/mapCenterCache";
+import { preloadNaverMap } from "./src/components/NaverMapView";
 import { subscribeAuthRequired } from "./src/api/auth/authEvents";
 import { reissueAuthTokens } from "./src/api/auth/reissue";
 import { exchangeGoogleAuthCode } from "./src/api/google";
 import { PushNotifications } from "./src/notifications/PushNotifications";
+import { hydrateNotificationSettings } from "./src/notifications/alarmMode";
 import { initializeScreenTransitions, NavigationScreenTransition } from "./src/components/ScreenTransition";
 import { AppScreen } from "./src/components/AppScreen";
 import { notificationNavigationRef, flushNotificationNavigation } from "./src/notifications/navigation";
@@ -173,6 +179,7 @@ function createHomeScreenNavigationProps(navigation) {
     onOpenFaqs: () => navigateTo(navigation, routes.faqs),
     onOpenNotices: () => navigateTo(navigation, routes.notices),
     onOpenNotifications: () => navigateTo(navigation, routes.notifications),
+    onOpenNotificationSettings: () => navigateTo(navigation, routes.notificationSettings),
     onOpenPassword: () => navigateTo(navigation, routes.changePassword),
     onOpenPrivacy: () => navigateTo(navigation, routes.privacyPolicy),
     onOpenTerms: () => navigateTo(navigation, routes.termsOfService),
@@ -292,7 +299,6 @@ function LoginRoute({ navigation, route }) {
     <LoginScreen
       initialEmail={route.params?.email}
       initialError={route.params?.loginError}
-      initialPassword={route.params?.password}
       initialRemember={route.params?.remember}
       onFindPasswordPress={() => navigateTo(navigation, routes.findPassword)}
       onLoginPress={() => resetTo(navigation, routes.home)}
@@ -305,11 +311,9 @@ function SignupRoute({ navigation }) {
   return (
     <SignupScreen
       onBackPress={() => goBackOrReset(navigation, routes.welcome)}
-      onNextPress={({ email, password, signupTokens, tempId }) =>
+      onNextPress={({ email, tempId }) =>
         navigateTo(navigation, routes.termsAgreement, {
           email,
-          password,
-          signupTokens,
           tempId,
         })
       }
@@ -354,7 +358,6 @@ function TermsAgreementRoute({ navigation, route }) {
 
         resetTo(navigation, routes.signupComplete, {
           email: route.params?.email,
-          password: route.params?.password,
           signupTokens: consentTokens.accessToken ? consentTokens : signupTokens,
           signupProvider: route.params?.signupProvider,
         });
@@ -377,7 +380,6 @@ function SignupCompleteRoute({ navigation, route }) {
 
         resetTo(navigation, routes.login, {
           email: route.params?.email,
-          password: route.params?.password,
           remember: true,
         });
       }}
@@ -402,6 +404,7 @@ function HomeRoute({ navigation, route }) {
       isFocused={isFocused}
       backHandlingEnabled={isFocused}
       initialTab={route.params?.initialTab ?? "home"}
+      initialHomeTab={route.params?.initialHomeTab}
       {...homeScreenNavigationProps}
     />
   );
@@ -462,6 +465,9 @@ function OAuthCallbackRoute({ navigation, route }) {
         await cancelHomePreload();
         await setAuthTokens(authTokens, { persist: true });
         await clearHomeCacheAsync();
+        if (!returnRoute || returnRoute === routes.home) {
+          Promise.resolve(preloadHomeCache?.()).catch(() => null);
+        }
         resetTo(navigation, returnRoute || routes.home);
       } catch (error) {
         resetTo(navigation, loginRoute, {
@@ -486,6 +492,28 @@ function CustomAlarmRoute({ navigation, route }) {
 
   return (
     <AppScreen><CustomAlarmScreen /></AppScreen>
+  );
+}
+
+function NotificationDetailRoute({ navigation, route }) {
+  const isReady = useAuthenticatedRoute(navigation, route);
+  if (!isReady) return null;
+
+  const { kind, notificationId } = route.params ?? {};
+  const onBackPress = () => goBackOrReset(navigation, routes.home);
+  return (
+    <AppScreen>
+      {kind === "depot" ? (
+        <DepotNotificationDetailScreen notificationId={notificationId} onBackPress={onBackPress} />
+      ) : (
+        <FirstLastRouteDetailScreen
+          notificationId={notificationId}
+          notificationKind={kind}
+          onBackPress={onBackPress}
+          onLoginRequired={() => resetTo(navigation, routes.login)}
+        />
+      )}
+    </AppScreen>
   );
 }
 
@@ -631,6 +659,20 @@ function NotificationsRoute({ navigation, route }) {
   );
 }
 
+function NotificationSettingsRoute({ navigation, route }) {
+  const isReady = useAuthenticatedRoute(navigation, route);
+
+  if (!isReady) {
+    return null;
+  }
+
+  return (
+    <NotificationSettingsScreen
+      onBackPress={() => goBackOrReset(navigation, routes.myPage)}
+    />
+  );
+}
+
 function AccountInfoRoute({ navigation, route }) {
   const isReady = useAuthenticatedRoute(navigation, route);
 
@@ -665,14 +707,7 @@ function FindPasswordRoute({ navigation }) {
   return (
     <FindEmailPasswordScreen
       onBackPress={() => goBackOrReset(navigation, routes.login)}
-      onConfirmPress={({ authenticated, email, password, remember }) => {
-        if (authenticated) {
-          resetTo(navigation, routes.home);
-          return;
-        }
-
-        resetTo(navigation, routes.login, { email, password, remember });
-      }}
+      onConfirmPress={() => resetTo(navigation, routes.home)}
     />
   );
 }
@@ -719,8 +754,14 @@ export default function App() {
   React.useEffect(() => {
     let isActive = true;
 
-    hydrateAuthTokens()
-      .then(async ({ accessToken, refreshToken }) => {
+    Promise.resolve(preloadNaverMap?.()).catch(() => null);
+    Promise.resolve(hydrateNotificationSettings?.()).catch(() => null);
+    Promise.all([
+      hydrateAuthTokens(),
+      Promise.resolve(hydrateHomeCache?.()).catch(() => null),
+      Promise.resolve(loadCachedMapCenter?.()).catch(() => null),
+    ])
+      .then(async ([{ accessToken, refreshToken }]) => {
         if (!accessToken && !refreshToken) {
           return null;
         }
@@ -744,6 +785,7 @@ export default function App() {
         setInitialRouteName(accessToken ? routes.home : routes.welcome);
         if (accessToken) {
           AsyncStorage.setItem("oneta.onboardingComplete", "true").catch(() => null);
+          Promise.resolve(prefetchCustomAlarms?.({ revalidateCached: true })).catch(() => null);
         }
       })
       .catch(() => {
@@ -827,6 +869,7 @@ export default function App() {
             name={routes.signupComplete}
           />
           <Stack.Screen component={HomeRoute} name={routes.home} />
+          <Stack.Screen component={NotificationDetailRoute} name={routes.notificationDetail} />
           <Stack.Screen component={CustomAlarmRoute} name={routes.customAlarm} />
           <Stack.Screen component={MyPageRoute} name={routes.myPage} />
           <Stack.Screen component={InquiryRoute} name={routes.inquiry} />
@@ -847,6 +890,10 @@ export default function App() {
           <Stack.Screen
             component={NotificationsRoute}
             name={routes.notifications}
+          />
+          <Stack.Screen
+            component={NotificationSettingsRoute}
+            name={routes.notificationSettings}
           />
           <Stack.Screen component={AccountInfoRoute} name={routes.accountInfo} />
           <Stack.Screen

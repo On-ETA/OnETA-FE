@@ -1,5 +1,4 @@
 /*
-  회원 정보 조회, GET /api/user
   회원 탈퇴, DELETE /api/user
 
   성공 응답:
@@ -62,47 +61,29 @@ async function requestUserJson(options) {
       throw error;
     }
 
+    let refreshedToken;
+
     try {
-      const { accessToken } = await reissueAuthTokens({
+      const reissued = await reissueAuthTokens({
         signal: options.signal,
       });
-      const response = await requestJson({
-        ...options,
-        accessToken,
-      });
-      const businessError = createBusinessError(response, fallbackMessage);
-
-      if (businessError) {
-        throw businessError;
-      }
-
-      return response;
+      refreshedToken = reissued.accessToken;
     } catch {
       throw error;
     }
+
+    const response = await requestJson({
+      ...options,
+      accessToken: refreshedToken,
+    });
+    const businessError = createBusinessError(response, fallbackMessage);
+
+    if (businessError) {
+      throw businessError;
+    }
+
+    return response;
   }
-}
-
-export function normalizeUser(user) {
-  const userData = user?.data ?? user;
-
-  return {
-    email: userData?.email,
-    nickname: userData?.nickname,
-    raw: userData,
-  };
-}
-
-export async function getUser({ accessToken = getAccessToken(), signal } = {}) {
-  const response = await requestUserJson({
-    path: USER_ENDPOINT,
-    method: "GET",
-    accessToken,
-    signal,
-    errorMessage: "회원 정보를 불러오지 못했습니다.",
-  });
-
-  return normalizeUser(response);
 }
 
 export async function deleteUser({ accessToken = getAccessToken(), signal } = {}) {

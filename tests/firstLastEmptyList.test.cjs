@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const { test } = require('node:test');
 const babel = require('@babel/core');
 
-function fixture(scheduleType, result) {
+function fixture(scheduleType, result, { openFirstLast = true } = {}) {
   const types = { first: 'FIRST_TRANSIT', last: 'LAST_TRANSIT' };
   const keys = { firstTransitRoute: 'first-route', lastTransitRoute: 'last-route' };
   const first = { cacheVersion: 2, scheduleType: types.first, notificationId: 1 };
@@ -14,15 +14,19 @@ function fixture(scheduleType, result) {
   const state = [];
   const effects = [];
   const requests = [];
+  let cursor = 0;
+  let dashboard;
   let notificationListener;
   const react = {
-    createElement: () => null, memo: component => component,
+    createElement: (_, props) => {
+      if (props?.onHomeTabPress) dashboard = props;
+      return null;
+    },
+    memo: component => component,
     useCallback: callback => callback, useRef: value => ({ current: value }),
     useEffect: effect => effects.push(effect),
     useState(initial) {
-      const entry = { value: typeof initial === 'function' ? initial() : initial };
-      if (entry.value === types.first) entry.value = scheduleType;
-      state.push(entry);
+      const entry = state[cursor++] ??= { value: typeof initial === 'function' ? initial() : initial };
       return [entry.value, next => { entry.value = typeof next === 'function' ? next(entry.value) : next; }];
     },
   };
@@ -57,6 +61,12 @@ function fixture(scheduleType, result) {
   const exports = {};
   vm.runInNewContext(code, { exports, AbortController, console: { warn() {} }, require: name => mocks[name] ?? {} });
   exports.HomeScreen({});
+  if (openFirstLast) {
+    dashboard.onHomeTabPress('firstLast');
+    cursor = 0;
+    effects.length = 0;
+    exports.HomeScreen({});
+  }
   return { cache, state, effects, requests, first, last, notify: message => notificationListener?.(message) };
 }
 
@@ -65,10 +75,11 @@ async function runEffects(f) {
   await new Promise(resolve => setImmediate(resolve));
 }
 
-test('home refreshes the displayed transit summary from cache only for firstandlast FCM', async () => {
-  const f = fixture('LAST_TRANSIT', []);
+test('home refreshes the transit summary from cache on firstandlast FCM even with custom alarms open', async () => {
+  const f = fixture('LAST_TRANSIT', [], { openFirstLast: false });
   await runEffects(f);
   const initialRequests = f.requests.length;
+  assert.equal(initialRequests, 0);
   f.notify({ data: { type: 'normal' } });
   await new Promise(setImmediate);
   assert.equal(f.requests.length, initialRequests);

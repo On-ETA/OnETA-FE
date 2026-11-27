@@ -143,8 +143,7 @@ export function startFcm({ onForegroundMessage, onNotificationOpen, onSessionEnd
 
   function open(message) {
     if (disposed || !message || !firstDelivery(seenOpens, message)) return;
-    invalidateNotifications(message);
-    onNotificationOpen(message);
+    onNotificationOpen(message, getAccessToken() ? invalidateNotifications(message) : undefined);
   }
 
   const unsubscribeMessage = listenForegroundMessage((message) => {

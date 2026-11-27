@@ -58,6 +58,10 @@ export function AccountInfoScreen({ onBackPress, onConfirmPress }) {
   }, []);
 
   const handleConfirmPress = async () => {
+    if (isLoadingUser || isSubmitting) {
+      return;
+    }
+
     setErrorMessage("");
     setIsSubmitting(true);
 
@@ -86,7 +90,7 @@ export function AccountInfoScreen({ onBackPress, onConfirmPress }) {
         />
 
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
           style={styles.keyboardContainer}
         >
           <ScrollView

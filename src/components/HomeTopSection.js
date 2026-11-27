@@ -8,9 +8,13 @@ import HomeIcon from "../../assets/images/icon_home.svg";
 import { colors, layout, typography } from "../theme";
 
 const homeBackground = colors.gray01;
+const homeTabs = [
+  { key: "customAlarm", label: "맞춤 알림" },
+  { key: "firstLast", label: "첫막차" },
+];
 
 export function HomeTopSection({
-  activeTab = "firstLast",
+  activeTab = "customAlarm",
   addressLabel = "우리집",
   onAddressPress,
   onBackPress,
@@ -75,42 +79,22 @@ export function HomeTopSection({
 
         {showTabs ? (
           <View style={styles.routeTabs}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ selected: activeTab === "firstLast" }}
-              onPress={() => onTabPress?.("firstLast")}
-              style={[
-                styles.routeTab,
-                activeTab === "firstLast" && styles.routeTabOn,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.routeTabText,
-                  activeTab === "firstLast" && styles.routeTabTextOn,
-                ]}
-              >
-                첫막차
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ selected: activeTab === "customAlarm" }}
-              onPress={() => onTabPress?.("customAlarm")}
-              style={[
-                styles.routeTab,
-                activeTab === "customAlarm" && styles.routeTabOn,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.routeTabText,
-                  activeTab === "customAlarm" && styles.routeTabTextOn,
-                ]}
-              >
-                맞춤 알림
-              </Text>
-            </Pressable>
+            {homeTabs.map(({ key, label }) => {
+              const selected = activeTab === key;
+              return (
+                <Pressable
+                  key={key}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => onTabPress?.(key)}
+                  style={[styles.routeTab, selected && styles.routeTabOn]}
+                >
+                  <Text style={[styles.routeTabText, selected && styles.routeTabTextOn]}>
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
         ) : null}
       </View>

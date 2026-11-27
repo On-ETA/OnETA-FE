@@ -1,8 +1,15 @@
 import { getAccessToken } from "../auth/tokens";
 import { reissueAuthTokens } from "../auth/reissue";
 import { requestJson } from "../client";
-import { geocodeRoadAddress } from "../../components/geocodeRoadAddress";
-import { throwIfGeocodingAborted } from "../../utils/roadAddress";
+import { geocodeAddress } from "../../components/geocodeAddress";
+import {
+  getPinSearchKeywords,
+  matchesKoreanAddressQuery,
+  matchesRoadAddressQuery,
+  parseKoreanAddress,
+  parseRoadAddress,
+  throwIfGeocodingAborted,
+} from "../../utils/roadAddress";
 
 const ADDRESS_SEARCH_ENDPOINT = "/api/addresses/search";
 
@@ -60,43 +67,49 @@ async function requestAddressSearchJson(options) {
       throw error;
     }
 
+    let refreshedToken;
+
     try {
-      const { accessToken } = await reissueAuthTokens({
+      const reissued = await reissueAuthTokens({
         signal: options.signal,
       });
-      const response = await requestJson({
-        ...options,
-        accessToken,
-      });
-      const businessError = createBusinessError(response, fallbackMessage);
-
-      if (businessError) {
-        throw businessError;
-      }
-
-      return response;
+      refreshedToken = reissued.accessToken;
     } catch {
       throw error;
     }
+
+    const response = await requestJson({
+      ...options,
+      accessToken: refreshedToken,
+    });
+    const businessError = createBusinessError(response, fallbackMessage);
+
+    if (businessError) {
+      throw businessError;
+    }
+
+    return response;
   }
 }
 
+function firstNonemptyText(...values) {
+  return values.find(value => typeof value === "string" && value.trim())?.trim() ?? "";
+}
+
+function firstCoordinate(maximum, ...values) {
+  for (const value of values) {
+    if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) continue;
+    const coordinate = Number(value);
+    if (Number.isFinite(coordinate) && Math.abs(coordinate) <= maximum) return coordinate;
+  }
+  return undefined;
+}
+
 export function normalizeAddressSearchResult(result, index = 0) {
-  const rawX = result?.x ?? result?.lng ?? result?.longitude ?? result?.lon;
-  const rawY = result?.y ?? result?.lat ?? result?.latitude;
-  const x = rawX === undefined || rawX === null ? undefined : Number(rawX);
-  const y = rawY === undefined || rawY === null ? undefined : Number(rawY);
-  const addressText =
-    result?.address ??
-    result?.roadAddress ??
-    result?.jibunAddress ??
-    result?.detail ??
-    "";
-  const name =
-    result?.name ??
-    result?.placeName ??
-    result?.title ??
-    (addressText || "주소");
+  const x = firstCoordinate(180, result?.x, result?.lng, result?.longitude, result?.lon);
+  const y = firstCoordinate(90, result?.y, result?.lat, result?.latitude);
+  const addressText = firstNonemptyText(result?.address, result?.roadAddress, result?.jibunAddress, result?.detail);
+  const name = firstNonemptyText(result?.name, result?.placeName, result?.title) || addressText || "주소";
 
   return {
     id:
@@ -115,7 +128,7 @@ export function normalizeAddressSearchResult(result, index = 0) {
 
 export async function searchAddresses({
   keyword,
-  fallbackToRoadAddress = false,
+  fallbackToGeocodedAddress = true,
   accessToken = getAccessToken(),
   signal,
 } = {}) {
@@ -139,9 +152,80 @@ export async function searchAddresses({
   const normalizedResults = Array.isArray(results)
     ? results.map(normalizeAddressSearchResult)
     : [];
-  if (normalizedResults.length > 0 || !fallbackToRoadAddress) return normalizedResults;
+  if (!fallbackToGeocodedAddress) return normalizedResults;
+
+  const parsedQuery = typeof parseKoreanAddress === "function"
+    ? parseKoreanAddress(trimmedKeyword)
+    : (typeof parseRoadAddress === "function" ? parseRoadAddress(trimmedKeyword) : null);
+
+  if (normalizedResults.length > 1 || (normalizedResults.length > 0 && !parsedQuery)) {
+    return normalizedResults;
+  }
+
+  // When a typed road/parcel address returns 0 or only 1 result, also query normalized/shortened
+  // address variants in parallel and merge all places matching the requested address.
+  const matchAddress = typeof matchesKoreanAddressQuery === "function"
+    ? matchesKoreanAddressQuery
+    : matchesRoadAddressQuery;
+  if (parsedQuery && typeof getPinSearchKeywords === "function" && typeof matchAddress === "function") {
+    const keywordPayload = parsedQuery.type === "jibunAddress"
+      ? { jibunAddress: trimmedKeyword }
+      : { roadAddress: trimmedKeyword };
+    const alternateKeywords = getPinSearchKeywords(keywordPayload)
+      .filter((candidate) => candidate && candidate !== trimmedKeyword);
+
+    if (alternateKeywords.length > 0) {
+      const merged = [...normalizedResults];
+      const seenKeys = new Set(
+        merged.map((item) => `${String(item?.name ?? "").trim()}|${String(item?.address ?? "").trim()}`),
+      );
+      const settled = await Promise.allSettled(
+        alternateKeywords.map(async (altKeyword) => {
+          throwIfGeocodingAborted(signal);
+          const altResponse = await requestAddressSearchJson({
+            path: `${ADDRESS_SEARCH_ENDPOINT}${toQueryString({ keyword: altKeyword })}`,
+            method: "GET",
+            accessToken,
+            signal,
+            errorMessage: "주소 검색에 실패했습니다.",
+          });
+          const altRaw = Array.isArray(altResponse?.data) ? altResponse.data : altResponse;
+          return Array.isArray(altRaw) ? altRaw.map(normalizeAddressSearchResult) : [];
+        }),
+      );
+      throwIfGeocodingAborted(signal);
+
+      for (const entry of settled) {
+        if (entry.status !== "fulfilled") continue;
+        for (const item of entry.value) {
+          const candidateAddresses = [
+            item.raw?.roadAddress,
+            item.raw?.road_address_name,
+            item.roadAddress,
+            item.address,
+            item.raw?.address,
+            item.raw?.address_name,
+            item.raw?.jibunAddress,
+          ].filter(Boolean);
+          if (!candidateAddresses.some((addr) => matchAddress(trimmedKeyword, addr))) continue;
+          const key = `${String(item?.name ?? "").trim()}|${String(item?.address ?? "").trim()}`;
+          if (!seenKeys.has(key)) {
+            seenKeys.add(key);
+            merged.push(item);
+          }
+        }
+      }
+
+      if (merged.length > 0) {
+        return merged;
+      }
+    }
+  }
+
+  if (normalizedResults.length > 0) return normalizedResults;
+
   throwIfGeocodingAborted(signal);
-  const roadAddresses = await geocodeRoadAddress({ keyword: trimmedKeyword, signal });
+  const addresses = await geocodeAddress({ keyword: trimmedKeyword, signal });
   throwIfGeocodingAborted(signal);
-  return roadAddresses.map(normalizeAddressSearchResult);
+  return addresses.map(normalizeAddressSearchResult);
 }

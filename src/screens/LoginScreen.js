@@ -38,7 +38,6 @@ export function LoginScreen({
   showSignup = true,
   initialEmail = "",
   initialError = "",
-  initialPassword = "",
   initialRemember = true,
   onLoginPress,
   onSignupPress,
@@ -49,7 +48,7 @@ export function LoginScreen({
   const insets = useSafeAreaInsets();
   const availableHeight = Math.max(height - insets.top - insets.bottom, 1);
   const [email, setEmail] = useState(initialEmail);
-  const [password, setPassword] = useState(initialPassword);
+  const [password, setPassword] = useState("");
   const [remember, setRemember] = useState(initialRemember);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
@@ -130,6 +129,10 @@ export function LoginScreen({
   }, []);
 
   const handleLoginPress = async () => {
+    if (isSubmitting) {
+      return;
+    }
+
     const trimmedEmail = email.trim();
 
     if (!trimmedEmail || !password) {
@@ -164,6 +167,10 @@ export function LoginScreen({
   };
 
   const handleGooglePress = async () => {
+    if (isGoogleLoading) {
+      return;
+    }
+
     setIsGoogleLoading(true);
 
     try {

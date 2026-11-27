@@ -6,7 +6,11 @@ import { AppScreen, Header } from "../components";
 import { colors } from "../theme";
 import { DEFAULT_NOTICE_ITEMS } from "./NoticesScreen";
 
-const FALLBACK_NOTICE = DEFAULT_NOTICE_ITEMS[0];
+const FALLBACK_NOTICE = DEFAULT_NOTICE_ITEMS[0] ?? {
+  title: "",
+  dateText: "",
+  content: "",
+};
 
 /**
  * 공지 상세 페이지
@@ -18,11 +22,13 @@ export function NoticeDetailScreen({ notice = FALLBACK_NOTICE, onBackPress }) {
 
   useEffect(() => {
     let isActive = true;
+    const controller = new AbortController();
 
     if (!notice?.id) {
-      setNoticeDetail(FALLBACK_NOTICE);
+      setNoticeDetail(notice ?? FALLBACK_NOTICE);
       return () => {
         isActive = false;
+        controller.abort();
       };
     }
 
@@ -30,7 +36,10 @@ export function NoticeDetailScreen({ notice = FALLBACK_NOTICE, onBackPress }) {
 
     async function loadNoticeDetail() {
       try {
-        const data = await getNoticeById({ id: notice.id });
+        const data = await getNoticeById({
+          id: notice.id,
+          signal: controller.signal,
+        });
 
         if (isActive) {
           setNoticeDetail(data);
@@ -46,6 +55,7 @@ export function NoticeDetailScreen({ notice = FALLBACK_NOTICE, onBackPress }) {
 
     return () => {
       isActive = false;
+      controller.abort();
     };
   }, [notice]);
 
@@ -58,13 +68,13 @@ export function NoticeDetailScreen({ notice = FALLBACK_NOTICE, onBackPress }) {
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator
         >
-          <Text style={styles.title}>{noticeDetail.title}</Text>
+          <Text style={styles.title}>{noticeDetail?.title ?? ""}</Text>
 
           <View style={styles.metaRow}>
-            <Text style={styles.metaText}>{noticeDetail.dateText}</Text>
+            <Text style={styles.metaText}>{noticeDetail?.dateText ?? ""}</Text>
           </View>
 
-          <Text style={styles.body}>{noticeDetail.content}</Text>
+          <Text style={styles.body}>{noticeDetail?.content ?? ""}</Text>
         </ScrollView>
       </View>
     </AppScreen>
@@ -97,16 +107,6 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   metaText: {
-    fontFamily: "SUIT",
-    fontSize: 12,
-    fontStyle: "normal",
-    fontWeight: "500",
-    lineHeight: 19.2,
-    letterSpacing: -0.12,
-    color: colors.gray06,
-    textAlign: "center",
-  },
-  metaDivider: {
     fontFamily: "SUIT",
     fontSize: 12,
     fontStyle: "normal",

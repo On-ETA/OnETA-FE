@@ -20,9 +20,46 @@ export const homeCacheKeys = {
   myPage: "myPage",
 };
 
+export const startupCacheKeys = [
+  homeCacheKeys.depotNotifications,
+  homeCacheKeys.scheduleNotifications,
+  homeCacheKeys.addresses,
+  homeCacheKeys.firstTransitRoute,
+  homeCacheKeys.lastTransitRoute,
+  homeCacheKeys.hiddenArrivalNotifications,
+];
+
 const memoryCache = new Map();
 const cacheVersions = new Map();
 const storageOperations = new Map();
+const cacheListeners = new Map();
+
+function notifyHomeCache(key, value) {
+  const listeners = cacheListeners.get(key);
+  if (!listeners) return;
+  listeners.forEach((listener) => {
+    try {
+      listener(value);
+    } catch {
+      // Cache subscribers should never break cache writes.
+    }
+  });
+}
+
+export function subscribeHomeCache(key, listener) {
+  let listeners = cacheListeners.get(key);
+  if (!listeners) {
+    listeners = new Set();
+    cacheListeners.set(key, listeners);
+  }
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) {
+      cacheListeners.delete(key);
+    }
+  };
+}
 
 function markCacheChange(cacheKey) {
   cacheVersions.set(cacheKey, (cacheVersions.get(cacheKey) ?? 0) + 1);
@@ -62,6 +99,10 @@ export function readHomeCache(key, fallbackValue = null) {
     return memoryCache.get(cacheKey);
   }
 
+  if (Platform.OS !== "web") {
+    return fallbackValue;
+  }
+
   const storage = getWebStorage();
 
   if (!storage) {
@@ -86,6 +127,7 @@ export function writeHomeCache(key, value) {
   const cacheKey = getCacheKey(key);
   markCacheChange(cacheKey);
   memoryCache.set(cacheKey, value);
+  notifyHomeCache(key, value);
 
   if (Platform.OS !== "web") {
     enqueueStorageOperation(cacheKey, () => AsyncStorage.setItem(cacheKey, JSON.stringify(value))).catch(() => {
@@ -114,6 +156,7 @@ export async function writeHomeCacheAsync(key, value) {
   const cacheKey = getCacheKey(key);
   markCacheChange(cacheKey);
   memoryCache.set(cacheKey, value);
+  notifyHomeCache(key, value);
 
   if (Platform.OS === "web") {
     const storage = getWebStorage();
@@ -161,10 +204,6 @@ export function removeHomeCache(key) {
   }
 }
 
-export function clearHomeCache() {
-  Object.values(homeCacheKeys).forEach(removeHomeCache);
-}
-
 export async function clearHomeCacheAsync() {
   await Promise.all(Object.values(homeCacheKeys).map(removeHomeCache));
 }
@@ -196,4 +235,13 @@ export async function readHomeCacheAsync(key, fallbackValue = null) {
   } catch {
     return fallbackValue;
   }
+}
+
+export async function hydrateHomeCache(keys = startupCacheKeys) {
+  if (Platform.OS === "web") {
+    keys.forEach((key) => readHomeCache(key));
+    return;
+  }
+
+  await Promise.all(keys.map((key) => readHomeCacheAsync(key)));
 }

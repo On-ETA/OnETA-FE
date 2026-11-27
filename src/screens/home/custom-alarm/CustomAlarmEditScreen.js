@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Modal,
@@ -10,9 +10,6 @@ import {
   View,
 } from "react-native";
 import Svg, { Path } from "react-native-svg";
-import BigBusAsset from "../../../../assets/images/bigbus.svg";
-import DirectionCircleAsset from "../../../../assets/images/circle.svg";
-import StopLineAsset from "../../../../assets/images/line.svg";
 
 import {
   getArrivalNotifications,
@@ -24,7 +21,7 @@ import {
   getCachedBusRouteDirections,
   getCachedBusRouteDirectionsAsync,
 } from "../../../api/busRoutes";
-import { updateDepotNotification } from "../../../api/notifications/depot";
+import { getMyDepotNotifications, updateDepotNotification } from "../../../api/notifications/depot";
 import { Header } from "../../../components";
 import { DelayedLoading } from "../../../components/DelayedLoading";
 import { RouteTimeline } from "../../../components/RouteTimeline";
@@ -53,10 +50,6 @@ const koreanDayToApiDay = {
   일: "SUN",
 };
 
-// TODO: API 연동 시 아래 화면의 더미 경로/알림 데이터를 교체하세요.
-// GET /home/custom-alarms/{alarmId}
-// PATCH /home/custom-alarms/{alarmId}
-
 function getNotificationId(alarm) {
   const id = alarm?.notificationId ?? alarm?.id;
 
@@ -79,9 +72,6 @@ function formatArrivalTime(time) {
   ).padStart(2, "0")}`;
 }
 
-function getPrimaryTransitSegment(route) {
-  return route?.segments?.find((segment) => segment.transitType !== "WALK");
-}
 
 function parseRouteDetails(routeDetails) {
   if (!routeDetails) {
@@ -121,21 +111,6 @@ function getScheduleEditData(alarm) {
   };
 }
 
-function getSegmentStopName(segment, edge) {
-  if (!segment) {
-    return "";
-  }
-
-  if (edge === "start") {
-    return segment.startStation || segment.stations?.[0]?.name || "";
-  }
-
-  return (
-    segment.endStation ||
-    segment.stations?.[segment.stations.length - 1]?.name ||
-    ""
-  );
-}
 
 function formatKoreanTime(time) {
   const formatted = formatArrivalTime(time);
@@ -226,13 +201,9 @@ export function ScheduleAlarmEditScreen({
   const [isReminderModalVisible, setIsReminderModalVisible] = useState(false);
   const notificationId = getNotificationId(alarm);
   const route = getAlarmRoute(arrivalAlarm);
-  const primarySegment = useMemo(() => getPrimaryTransitSegment(route), [route]);
   const timelineSegments = useMemo(
     () => normalizeTimelineSegments(route?.segments ?? []),
     [route],
-  );
-  const arrivalTime = formatArrivalTime(
-    arrivalAlarm?.targetArrivalTime ?? arrivalAlarm?.arrivalTime,
   );
   const formattedArrivalTime = formatKoreanTime(
     arrivalAlarm?.targetArrivalTime ?? arrivalAlarm?.arrivalTime,
@@ -264,12 +235,6 @@ export function ScheduleAlarmEditScreen({
     arrivalAlarm?.targetArrivalTime ?? arrivalAlarm?.arrivalTime,
     totalDuration,
   );
-  const firstReminderStartTime = reminderOffsets.length
-    ? getFormattedStartTime(
-        arrivalAlarm?.targetArrivalTime ?? arrivalAlarm?.arrivalTime,
-        totalDuration + Number(reminderOffsets[0]),
-      )
-    : formattedStartTime;
 
   useEffect(() => {
     if (!notificationId) {
@@ -483,6 +448,7 @@ export function ScheduleAlarmEditScreen({
             onPress={() =>
               onResetRoutePress?.({
                 notificationId,
+                sourceAlarm: arrivalAlarm,
                 routeName,
                 reminderOffsetMinutes: arrivalAlarm?.reminderOffsetMinutes,
                 repeatDays: selectedDays.map((day) => koreanDayToApiDay[day]).filter(Boolean),
@@ -493,6 +459,16 @@ export function ScheduleAlarmEditScreen({
                 routeDetails:
                   parseRouteDetails(getRouteDetails(arrivalAlarm)) ??
                   getAlarmRoute(arrivalAlarm),
+                originalValues: {
+                  routeName: originalAlarmRef.current?.routeName,
+                  targetArrivalTime:
+                    originalAlarmRef.current?.targetArrivalTime ??
+                    originalAlarmRef.current?.arrivalTime,
+                  reminderOffsetMinutes: originalAlarmRef.current?.reminderOffsetMinutes,
+                  repeatDays: originalAlarmRef.current?.repeatDays,
+                  scheduleType: originalAlarmRef.current?.scheduleType ?? "NORMAL",
+                  routeDetails: getRouteDetails(originalAlarmRef.current),
+                },
               })
             }
             style={styles.resetButton}
@@ -586,6 +562,41 @@ export function ScheduleAlarmEditScreen({
         reminders={reminderOffsets}
         visible={isReminderModalVisible}
       />
+    </View>
+  );
+}
+
+export function DepotNotificationDetailScreen({ notificationId, onBackPress }) {
+  const [alarm, setAlarm] = useState(undefined);
+  const [errorMessage, setErrorMessage] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    getMyDepotNotifications({ signal }).then(notifications => {
+      if (signal.aborted) return;
+      const match = notifications.find(item => String(item.userBusId) === notificationId);
+      if (match) setAlarm(match);
+      else setErrorMessage("해당 차고지 출발 알림을 찾을 수 없습니다.");
+    }).catch(() => {
+      if (!signal.aborted) setErrorMessage("차고지 출발 알림을 불러오지 못했습니다.");
+    });
+    return () => controller.abort();
+  }, [notificationId]);
+
+  if (alarm) return <GarageDepartureAlarmEditScreen alarm={alarm} onBackPress={onBackPress} onSavePress={onBackPress} />;
+
+  return (
+    <View style={styles.screen}>
+      <Header headerStyle={styles.header} onBackPress={onBackPress}
+        title="차고지 출발 알림" titleStyle={styles.headerTitle} type="back" />
+      {errorMessage ? (
+        <View style={styles.statusBox}><Text style={styles.statusText}>{errorMessage}</Text></View>
+      ) : (
+        <DelayedLoading>
+          <View style={styles.statusBox}><Text style={styles.statusText}>알림 정보를 불러오는 중입니다.</Text></View>
+        </DelayedLoading>
+      )}
     </View>
   );
 }
@@ -739,13 +750,11 @@ export function GarageDepartureAlarmEditScreen({
               </Text>
             </View>
           </View>
-          <Pressable
-            accessibilityRole="button"
-            onPress={onChangeBusPress}
-            style={styles.changeButton}
-          >
-            <Text style={styles.changeButtonText}>변경</Text>
-          </Pressable>
+          {onChangeBusPress && (
+            <Pressable accessibilityRole="button" onPress={onChangeBusPress} style={styles.changeButton}>
+              <Text style={styles.changeButtonText}>변경</Text>
+            </Pressable>
+          )}
         </View>
 
         <View style={styles.directionList}>
@@ -853,24 +862,6 @@ function BusIcon() {
   );
 }
 
-function StopRow({
-  active = false,
-  label,
-  name,
-  style,
-}) {
-  return (
-    <View style={[styles.stopRow, style]}>
-      <View style={[styles.stopOuter, active && styles.stopOuterActive]}>
-        <View style={[styles.stopInner, active && styles.stopInnerActive]}>
-          <View style={styles.stopCenter} />
-        </View>
-      </View>
-      <Text style={styles.stopLabel}>{label}</Text>
-      <Text numberOfLines={1} style={styles.stopName}>{name}</Text>
-    </View>
-  );
-}
 
 function ChevronRightIcon() {
   return (
@@ -941,24 +932,6 @@ const styles = StyleSheet.create({
     ...typography.caption01M,
     color: colors.gray07,
   },
-  busInfo: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  routeClockGroup: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-  },
-  routeClockText: {
-    fontFamily: "SUIT",
-    fontSize: 28,
-    fontWeight: "700",
-    lineHeight: 34,
-    color: colors.gray09,
-  },
   busIconCircle: {
     width: 22,
     height: 22,
@@ -967,31 +940,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     borderRadius: 11,
     backgroundColor: colors.bus,
-  },
-  busNumber: {
-    fontFamily: "SUIT",
-    fontSize: 18,
-    fontWeight: "700",
-    lineHeight: 25.2,
-    color: colors.gray09,
-  },
-  busDirection: {
-    flex: 1,
-    fontFamily: "SUIT",
-    fontSize: 13,
-    fontStyle: "normal",
-    fontWeight: "500",
-    lineHeight: 18.2,
-    letterSpacing: -0.13,
-    color: colors.gray06,
-  },
-  busDirectionRow: {
-    marginLeft: 6,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    minWidth: 0,
-    flexShrink: 1,
   },
   totalTime: {
     flexDirection: "row",
@@ -1070,82 +1018,8 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: colors.white,
   },
-  stopRows: {
-    marginTop: 16,
-    position: "relative",
-  },
-  stopLine: {
-    position: "absolute",
-    left: 11,
-    top: 7,
-    zIndex: 0,
-  },
-  stopRow: {
-    height: 18,
-    flexDirection: "row",
-    alignItems: "center",
-    position: "relative",
-    zIndex: 1,
-  },
-  dropoffRow: {
-    marginTop: 8,
-  },
-  stopOuter: {
-    width: 23,
-    height: 23,
-    marginRight: 9,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 12,
-    backgroundColor: colors.gray04,
-  },
-  stopOuterActive: {
-    backgroundColor: colors.sub,
-  },
-  stopInner: {
-    width: 16,
-    height: 16,
-    borderRadius: 100,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.gray06,
-  },
-  stopInnerActive: {
-    backgroundColor: colors.main,
-  },
-  stopCenter: {
-    display: "flex",
-    width: 6,
-    height: 6,
-    flexDirection: "column",
-    alignItems: "flex-start",
-    flexShrink: 0,
-    borderRadius: 100,
-    backgroundColor: colors.white,
-  },
-  stopLabel: {
-    width: 32,
-    fontFamily: "SUIT",
-    fontSize: 14,
-    fontStyle: "normal",
-    fontWeight: "600",
-    lineHeight: 19.6,
-    letterSpacing: -0.14,
-    color: colors.gray07,
-  },
-  stopName: {
-    flex: 1,
-    minWidth: 0,
-    fontFamily: "SUIT",
-    fontSize: 14,
-    fontStyle: "normal",
-    fontWeight: "600",
-    lineHeight: 19.6,
-    letterSpacing: -0.14,
-    color: colors.gray08,
-  },
   routeTimeline: {
-    height: 16,
+    height: 20,
     marginTop: 12,
   },
   resetButtonText: {
@@ -1186,6 +1060,8 @@ const styles = StyleSheet.create({
     color: colors.gray09,
   },
   nameInput: {
+    width: "100%",
+    alignSelf: "stretch",
     height: 54,
     marginBottom: 28,
     paddingHorizontal: 16,
@@ -1199,6 +1075,8 @@ const styles = StyleSheet.create({
     color: colors.gray09,
   },
   reminderSelect: {
+    width: "100%",
+    alignSelf: "stretch",
     height: 54,
     paddingHorizontal: 16,
     flexDirection: "row",

@@ -2,7 +2,7 @@ import React from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import { AppScreen, PrimaryButton } from "../components";
-import { colors, layout, typography } from "../theme";
+import { colors, layout } from "../theme";
 
 export function SignupCompleteScreen({ onLoginPress, isSocialSignup = false }) {
   return (

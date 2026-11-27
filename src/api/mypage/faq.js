@@ -1,5 +1,5 @@
 import { getAccessToken } from "../auth/tokens";
-import { requestJson } from "../client";
+import { requestMyPageApiJson } from "./request";
 
 const FAQS_ENDPOINT = "/api/mypage/faqs";
 
@@ -13,7 +13,7 @@ export function normalizeFaq(faq) {
 }
 
 export async function getFaqs({ accessToken = getAccessToken(), signal } = {}) {
-  const response = await requestJson({
+  const response = await requestMyPageApiJson({
     path: FAQS_ENDPOINT,
     method: "GET",
     accessToken,

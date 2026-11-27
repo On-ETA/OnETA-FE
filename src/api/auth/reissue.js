@@ -130,5 +130,3 @@ export function reissueAuthTokens({
   );
   return waitForReissue(promise, signal);
 }
-
-export { reissueAuthTokens as reissueTokens };

@@ -62,24 +62,28 @@ async function requestMyPageJson(options) {
       throw error;
     }
 
+    let refreshedToken;
+
     try {
-      const { accessToken } = await reissueAuthTokens({
+      const reissued = await reissueAuthTokens({
         signal: options.signal,
       });
-      const response = await requestJson({
-        ...options,
-        accessToken,
-      });
-      const businessError = createBusinessError(response, fallbackMessage);
-
-      if (businessError) {
-        throw businessError;
-      }
-
-      return response;
+      refreshedToken = reissued.accessToken;
     } catch {
       throw error;
     }
+
+    const response = await requestJson({
+      ...options,
+      accessToken: refreshedToken,
+    });
+    const businessError = createBusinessError(response, fallbackMessage);
+
+    if (businessError) {
+      throw businessError;
+    }
+
+    return response;
   }
 }
 

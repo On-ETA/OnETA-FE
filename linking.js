@@ -1,5 +1,26 @@
 import { routes } from "./src/navigation/routes";
-import { getStateFromPath } from "@react-navigation/native";
+import { getPathFromState, getStateFromPath } from "@react-navigation/native";
+
+const credentialParamNames = new Set(["password", "accessToken", "refreshToken", "signupTokens"]);
+
+function stripCredentialsFromPath(path) {
+  const queryStart = path.indexOf("?");
+  const hashStart = path.indexOf("#");
+  if (queryStart < 0 || (hashStart >= 0 && hashStart < queryStart)) return path;
+
+  const queryEnd = hashStart < 0 ? path.length : hashStart;
+  const originalQuery = path.slice(queryStart + 1, queryEnd);
+  const query = originalQuery.split("&").filter((param) => {
+    try {
+      return !credentialParamNames.has(decodeURIComponent(param.split("=", 1)[0]));
+    } catch {
+      return true;
+    }
+  }).join("&");
+
+  if (query === originalQuery) return path;
+  return path.slice(0, queryStart) + (query ? `?${query}` : "") + path.slice(queryEnd);
+}
 
 export const linking = {
   prefixes: ["oneta://", "exp+oneta://"],
@@ -22,6 +43,8 @@ export const linking = {
       [routes.noticeDetail]: "home/mypage/notices/detail",
       [routes.faqs]: "home/mypage/faqs",
       [routes.notifications]: "home/mypage/notifications",
+      [routes.notificationSettings]: "home/mypage/notification-settings",
+      [routes.notificationDetail]: "home/notification-detail",
       [routes.privacyPolicy]: "privacy",
       [routes.deleteAccount]: "delete-account",
       [routes.termsOfService]: "home/mypage/terms",
@@ -41,6 +64,9 @@ export function getPublicRouteFromPath(path) {
 export function createAppLinking(initialRouteName) {
   return {
     ...linking,
+    getPathFromState(state, options) {
+      return stripCredentialsFromPath(getPathFromState(state, options));
+    },
     getStateFromPath(path, options) {
       const publicRoute = getPublicRouteFromPath(path);
       if (publicRoute && publicRoute !== routes.oauthCallback) {
@@ -50,7 +76,7 @@ export function createAppLinking(initialRouteName) {
       if (!pathname || (pathname === "welcome" && initialRouteName !== routes.welcome)) {
         return { routes: [{ name: initialRouteName }] };
       }
-      return getStateFromPath(path, options);
+      return getStateFromPath(stripCredentialsFromPath(path), options);
     },
   };
 }

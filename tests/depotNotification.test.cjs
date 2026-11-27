@@ -62,3 +62,117 @@ test('fresh depot list reflects backend auto-deactivation despite an older activ
   assert.equal(alarms[1].enabled, true);
   assert.equal(f.cache()[0].enabled, false);
 });
+
+test('replaceDepotNotification updates in place when backend PATCH changes routeId and busNumber', async () => {
+  const calls = [];
+  let serverAlarms = [
+    { userBusId: 10, routeId: '100', busNumber: '147', direction: 'DEPOT', directionName: '망원', active: true },
+  ];
+  const f = fixture(async options => {
+    calls.push(options);
+    if (options.method === 'PATCH' && options.path === '/api/notifications/depot/10') {
+      serverAlarms = serverAlarms.map(item => item.userBusId === 10
+        ? { ...item, ...options.body }
+        : item);
+      return { code: 'SUCCESS' };
+    }
+    if (options.method === 'GET' && options.path === '/api/notifications/depot/my') {
+      return { code: 'SUCCESS', data: serverAlarms };
+    }
+    return { code: 'SUCCESS' };
+  });
+
+  await f.api.replaceDepotNotification({
+    userBusId: 10,
+    previousAlarm: { userBusId: 10, routeId: '100', routeNumber: '147', directionType: 'DEPOT', direction: '망원' },
+    payload: { routeId: '200', busNumber: '271', direction: 'TURNAROUND', directionName: '신촌' },
+  });
+
+  assert.deepEqual(calls.map(c => `${c.method} ${c.path}`), [
+    'PATCH /api/notifications/depot/10',
+    'GET /api/notifications/depot/my',
+  ]);
+  assert.equal(f.cache().length, 1);
+  assert.equal(f.cache()[0].routeNumber, '271');
+  assert.equal(f.cache()[0].direction, '신촌');
+});
+
+test('replaceDepotNotification replaces old bus via POST + DELETE when backend PATCH only edits direction', async () => {
+  const calls = [];
+  let nextId = 20;
+  let serverAlarms = [
+    { userBusId: 10, routeId: '100', busNumber: '147', direction: 'DEPOT', directionName: '망원', active: true },
+  ];
+  const f = fixture(async options => {
+    calls.push(options);
+    if (options.method === 'PATCH' && options.path === '/api/notifications/depot/10') {
+      // Simulate backend DTO that ignores routeId/busNumber and only updates direction.
+      serverAlarms = serverAlarms.map(item => item.userBusId === 10
+        ? { ...item, direction: options.body.direction, directionName: options.body.directionName }
+        : item);
+      return { code: 'SUCCESS' };
+    }
+    if (options.method === 'POST' && options.path === '/api/notifications/depot') {
+      serverAlarms = [...serverAlarms, { userBusId: ++nextId, ...options.body, active: true }];
+      return { code: 'SUCCESS' };
+    }
+    if (options.method === 'DELETE' && options.path === '/api/notifications/depot/10') {
+      serverAlarms = serverAlarms.filter(item => item.userBusId !== 10);
+      return { code: 'SUCCESS' };
+    }
+    if (options.method === 'GET' && options.path === '/api/notifications/depot/my') {
+      return { code: 'SUCCESS', data: serverAlarms };
+    }
+    return { code: 'SUCCESS' };
+  });
+
+  await f.api.replaceDepotNotification({
+    userBusId: 10,
+    previousAlarm: { userBusId: 10, routeId: '100', routeNumber: '147', directionType: 'DEPOT', direction: '망원' },
+    payload: { routeId: '200', busNumber: '271', direction: 'TURNAROUND', directionName: '신촌' },
+  });
+
+  assert.ok(calls.some(c => c.method === 'POST' && c.path === '/api/notifications/depot'));
+  assert.ok(calls.some(c => c.method === 'DELETE' && c.path === '/api/notifications/depot/10'));
+  assert.equal(f.cache().length, 1);
+  assert.equal(f.cache()[0].userBusId, 21);
+  assert.equal(f.cache()[0].routeNumber, '271');
+  assert.equal(f.cache()[0].direction, '신촌');
+});
+
+test('replaceDepotNotification restores previous direction if creating the replacement bus fails', async () => {
+  const patchBodies = [];
+  let serverAlarms = [
+    { userBusId: 10, routeId: '100', busNumber: '147', direction: 'DEPOT', directionName: '망원', active: true },
+  ];
+  const f = fixture(async options => {
+    if (options.method === 'PATCH' && options.path === '/api/notifications/depot/10') {
+      patchBodies.push(options.body);
+      serverAlarms = serverAlarms.map(item => item.userBusId === 10
+        ? { ...item, direction: options.body.direction, directionName: options.body.directionName }
+        : item);
+      return { code: 'SUCCESS' };
+    }
+    if (options.method === 'POST' && options.path === '/api/notifications/depot') {
+      throw Object.assign(new Error('이미 등록된 버스입니다.'), { status: 409 });
+    }
+    if (options.method === 'DELETE') {
+      assert.fail('must not delete previous bus when replacement creation fails');
+    }
+    if (options.method === 'GET') {
+      return { code: 'SUCCESS', data: serverAlarms };
+    }
+    return { code: 'SUCCESS' };
+  });
+
+  await assert.rejects(f.api.replaceDepotNotification({
+    userBusId: 10,
+    previousAlarm: { userBusId: 10, routeId: '100', routeNumber: '147', directionType: 'DEPOT', direction: '망원' },
+    payload: { routeId: '200', busNumber: '271', direction: 'TURNAROUND', directionName: '신촌' },
+  }), /이미 등록된 버스/);
+
+  assert.equal(patchBodies.at(-1).direction, 'DEPOT');
+  assert.equal(patchBodies.at(-1).directionName, '망원');
+  assert.equal(f.cache().length, 1);
+  assert.equal(f.cache()[0].routeNumber, '147');
+});

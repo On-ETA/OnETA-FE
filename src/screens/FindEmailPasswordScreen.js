@@ -1,4 +1,4 @@
-﻿import React, { useState } from "react";
+import React, { useState } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -117,6 +117,10 @@ export function FindEmailPasswordScreen({ onBackPress, onConfirmPress }) {
   };
 
   const handleSendEmailCode = async () => {
+    if (isSendingEmail || isVerifyingEmail) {
+      return;
+    }
+
     setResetErrorMessage("");
 
     if (!trimmedEmail) {
@@ -163,6 +167,10 @@ export function FindEmailPasswordScreen({ onBackPress, onConfirmPress }) {
   };
 
   const handleVerifyEmailCode = async () => {
+    if (isVerifyingEmail || isSendingEmail) {
+      return;
+    }
+
     setResetErrorMessage("");
 
     if (!trimmedEmail || !trimmedVerificationCode) {
@@ -222,6 +230,10 @@ export function FindEmailPasswordScreen({ onBackPress, onConfirmPress }) {
   };
 
   const handleConfirmPress = async () => {
+    if (isSubmitting) {
+      return;
+    }
+
     setResetErrorMessage("");
 
     if (!trimmedEmail || !newPassword || !newPasswordConfirm) {
@@ -262,12 +274,7 @@ export function FindEmailPasswordScreen({ onBackPress, onConfirmPress }) {
       await setAuthTokens(authTokens, { persist: true });
       preloadHomeCache().catch(() => null);
 
-      onConfirmPress?.({
-        email: trimmedEmail,
-        password: newPassword,
-        remember: true,
-        authenticated: true,
-      });
+      onConfirmPress?.();
     } catch (error) {
       setResetErrorMessage(
         getApiErrorMessage(
@@ -312,7 +319,7 @@ export function FindEmailPasswordScreen({ onBackPress, onConfirmPress }) {
       />
 
       <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
         style={styles.keyboardContainer}
       >
         <ScrollView
@@ -555,6 +562,7 @@ const styles = StyleSheet.create({
   },
   stretchInput: {
     display: "flex",
+    width: "100%",
     height: 54,
     padding: 16,
     alignItems: "center",
@@ -633,6 +641,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   passwordInputWrap: {
+    width: "100%",
+    alignSelf: "stretch",
     justifyContent: "center",
   },
   passwordInput: {

@@ -8,7 +8,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { getAddresses } from "../api/addresses";
 import { getArrivalNotificationById, updateArrivalNotification } from "../api/notifications/arrival";
 import { getArrivalNotificationPatch } from "../utils/arrivalNotificationPatch";
-import { getCurrentCoordinate } from "../components/reverseGeocode";
+import { getDefaultReminderOffsets } from "../notifications/alarmMode";
 import { startTransitRefresh } from "../utils/transitRefresh";
 import { getPreferredTransitType, startFirstLastClock } from "../utils/firstLastDisplay";
 import { FCM_NOTIFICATION_TYPES, subscribeNotifications } from "../notifications/events";
@@ -108,6 +108,10 @@ function createFirstLastRouteSummaryFromNotification(notification) {
             Math.ceil((estimatedDepartureTimestamp - Date.now()) / 60000),
           )
         : summary.remainingMinutes,
+    reminderOffsetMinutes:
+      reminderOffsetMinutes.length > 0
+        ? reminderOffsetMinutes
+        : [summary.preDepartureAlarmMinutes ?? 1],
     preDepartureAlarmMinutes:
       reminderOffsetMinutes[0] ?? summary.preDepartureAlarmMinutes,
     route,
@@ -117,9 +121,13 @@ function createFirstLastRouteSummaryFromNotification(notification) {
 
 function createTransitNotificationPayload(route, summary, scheduleType = TRANSIT_SCHEDULE_TYPES.first) {
   const routeDetails = route?.raw ?? route;
+  const reminderOffsetMinutes =
+    Array.isArray(summary?.reminderOffsetMinutes) && summary.reminderOffsetMinutes.length > 0
+      ? summary.reminderOffsetMinutes
+      : (getDefaultReminderOffsets?.() ?? [summary?.preDepartureAlarmMinutes ?? 1]);
 
   return {
-    reminderOffsetMinutes: [summary?.preDepartureAlarmMinutes ?? 10],
+    reminderOffsetMinutes,
     routeDetails: JSON.stringify({
       ...routeDetails,
       origin: summary?.originPlace ?? summary?.origin ?? routeDetails?.origin,
@@ -142,10 +150,6 @@ function createTransitNotificationPayload(route, summary, scheduleType = TRANSIT
 function getPlaceAddress(place) {
   if (typeof place === "string") return place;
   return place?.address ?? place?.roadAddress ?? place?.detail ?? place?.label ?? place?.name ?? "";
-}
-
-function getFirstLastRouteSetupPlaces(summary) {
-  return getRouteSetupPlaces(summary);
 }
 
 function getCurrentAddressLabel(addresses) {
@@ -211,9 +215,11 @@ export function HomeScreen({
   backHandlingEnabled = true,
   notificationCount = 0,
   initialTab = "home",
+  initialHomeTab = "customAlarm",
   onOpenAccountInfo,
   onOpenPassword,
   onOpenNotifications,
+  onOpenNotificationSettings,
   onOpenNotices,
   onOpenFaqs,
   onOpenContact,
@@ -224,7 +230,7 @@ export function HomeScreen({
   onTabPress,
 }) {
   const [activeTab, setActiveTab] = useState(initialTab);
-  const [activeHomeTab, setActiveHomeTab] = useState("firstLast");
+  const [activeHomeTab, setActiveHomeTab] = useState(initialHomeTab);
   const [activeFirstLastScheduleType, setActiveFirstLastScheduleType] =
     useState(() => getPreferredTransitType({
       hasFirst: Boolean(readCachedFirstLastRouteSummary(TRANSIT_SCHEDULE_TYPES.first)),
@@ -248,8 +254,10 @@ export function HomeScreen({
     useState("form");
   const [scheduleAlarmInitialValues, setScheduleAlarmInitialValues] =
     useState(null);
+  const [returnScheduleEditAlarm, setReturnScheduleEditAlarm] = useState(null);
   const [isGarageDepartureAddVisible, setIsGarageDepartureAddVisible] =
     useState(false);
+  const [changingGarageAlarm, setChangingGarageAlarm] = useState(null);
   const [editingCustomAlarm, setEditingCustomAlarm] = useState(null);
   const [currentAddressLabel, setCurrentAddressLabel] = useState("");
   const [firstLastRouteSummaries, setFirstLastRouteSummaries] = useState(() => ({
@@ -395,6 +403,11 @@ export function HomeScreen({
         ? Math.max(0, Math.ceil((estimatedDepartureTimestamp - Date.now()) / 60000))
         : routeSummary.remainingMinutes,
       status: route?.status ?? "AVAILABLE",
+      reminderOffsetMinutes:
+        Array.isArray(existingNotification?.reminderOffsetMinutes) &&
+        existingNotification.reminderOffsetMinutes.length > 0
+          ? existingNotification.reminderOffsetMinutes
+          : (getDefaultReminderOffsets?.() ?? [routeSummary.preDepartureAlarmMinutes ?? 1]),
       scheduleType,
     };
 
@@ -452,6 +465,7 @@ export function HomeScreen({
     setIsScheduleAlarmAddVisible(false);
     setScheduleAlarmInitialStep("form");
     setScheduleAlarmInitialValues(null);
+    setReturnScheduleEditAlarm(null);
     setActiveTab("home");
     setActiveHomeTab("customAlarm");
   }, []);
@@ -464,7 +478,9 @@ export function HomeScreen({
     setIsScheduleAlarmAddVisible(false);
     setScheduleAlarmInitialStep("form");
     setScheduleAlarmInitialValues(null);
+    setReturnScheduleEditAlarm(null);
     setIsGarageDepartureAddVisible(false);
+    setChangingGarageAlarm(null);
     setEditingCustomAlarm(null);
 
     if (onTabPress?.(tabKey)) {
@@ -483,6 +499,7 @@ export function HomeScreen({
 
   const handleGarageDepartureAddPress = useCallback(() => {
     blurActiveElement();
+    setChangingGarageAlarm(null);
     setIsGarageDepartureAddVisible(true);
   }, []);
 
@@ -497,7 +514,6 @@ export function HomeScreen({
 
   const handleRouteSetupPress = useCallback(async () => {
     if (loadingFirstLastResetRef.current) return;
-    getCurrentCoordinate().catch(() => null);
     loadingFirstLastResetRef.current = true;
     try {
       const id = firstLastRouteSummary?.notificationId;
@@ -511,7 +527,7 @@ export function HomeScreen({
       setScheduleAlarmInitialValues(notification ? {
         ...notification,
         notificationId: notification.notificationId ?? id,
-        routePlaces: getFirstLastRouteSetupPlaces(notification),
+        routePlaces: getRouteSetupPlaces(notification),
       } : null);
       setScheduleAlarmInitialStep("routeSetup");
       setIsScheduleAlarmAddVisible(true);
@@ -539,18 +555,47 @@ export function HomeScreen({
       }));
     } catch (error) {
       console.warn("첫차·막차 경로 삭제 실패:", error?.code ?? error?.message);
+      Alert?.alert?.("경로 삭제 실패", error?.message ?? "첫차·막차 경로 삭제에 실패했습니다.");
     } finally {
       deletingRouteRef.current = false;
       setIsDeletingRoute(false);
     }
   }, [activeFirstLastScheduleType, firstLastRouteSummaries]);
 
+  const handleFirstLastReminderOffsetsChange = useCallback(async (nextOffsets) => {
+    const scheduleType = activeFirstLastScheduleType;
+    const summary = firstLastRouteSummaries[scheduleType];
+    const notificationId = summary?.notificationId;
+    if (notificationId === undefined || notificationId === null || notificationId === "") {
+      throw new Error("알림을 설정할 첫차·막차 경로가 없습니다.");
+    }
+
+    await updateArrivalNotification({
+      id: notificationId,
+      payload: { reminderOffsetMinutes: nextOffsets },
+    });
+
+    const updatedSummary = writeCachedFirstLastRouteSummary(
+      {
+        ...summary,
+        reminderOffsetMinutes: nextOffsets,
+        preDepartureAlarmMinutes: nextOffsets[0] ?? summary.preDepartureAlarmMinutes,
+      },
+      scheduleType,
+    );
+    setFirstLastRouteSummaries((current) => ({
+      ...current,
+      [scheduleType]: updatedSummary,
+    }));
+    await getTransitNotifications({ scheduleType, forceRefresh: true }).catch(() => null);
+  }, [activeFirstLastScheduleType, firstLastRouteSummaries]);
+
   const handleScheduleAlarmAddPress = useCallback(() => {
-    getCurrentCoordinate().catch(() => null);
     blurActiveElement();
     setIsScheduleAlarmAddVisible(true);
     setScheduleAlarmInitialStep("form");
     setScheduleAlarmInitialValues(null);
+    setReturnScheduleEditAlarm(null);
   }, []);
 
   const handleGarageAlarmEditPress = useCallback((alarm) => {
@@ -587,6 +632,10 @@ export function HomeScreen({
         if (isGarageDepartureAddVisible) {
           blurActiveElement();
           setIsGarageDepartureAddVisible(false);
+          if (changingGarageAlarm) {
+            setEditingCustomAlarm({ type: "garage", alarm: changingGarageAlarm });
+            setChangingGarageAlarm(null);
+          }
           return true;
         }
 
@@ -628,6 +677,7 @@ export function HomeScreen({
   }, [
     activeTab,
     backHandlingEnabled,
+    changingGarageAlarm,
     editingCustomAlarm,
     firstLastRouteSetupStep,
     handleTabPress,
@@ -650,9 +700,11 @@ export function HomeScreen({
           {activeTab === "myPage" ? (
             <MyPageScreen
               embedded
+              isFocused={isFocused}
               onBackPress={() => handleTabPress("home")}
               onProfilePress={onOpenAccountInfo}
               onOpenNotifications={onOpenNotifications}
+              onOpenNotificationSettings={onOpenNotificationSettings}
               onOpenPassword={onOpenPassword}
               onOpenContact={onOpenContact}
               onOpenFaqs={onOpenFaqs}
@@ -676,9 +728,20 @@ export function HomeScreen({
               />
             ) : isGarageDepartureAddVisible ? (
               <GarageDepartureAlarmAddScreen
+                editingAlarm={changingGarageAlarm}
                 onBackPress={() => {
                   blurActiveElement();
                   setIsGarageDepartureAddVisible(false);
+                  if (changingGarageAlarm) {
+                    setEditingCustomAlarm({ type: "garage", alarm: changingGarageAlarm });
+                    setChangingGarageAlarm(null);
+                  }
+                }}
+                onSaveComplete={() => {
+                  blurActiveElement();
+                  setChangingGarageAlarm(null);
+                  setIsGarageDepartureAddVisible(false);
+                  setCustomAlarmRefreshKey((value) => value + 1);
                 }}
               />
             ) : isScheduleAlarmAddVisible ? (
@@ -701,6 +764,10 @@ export function HomeScreen({
                   setIsScheduleAlarmAddVisible(false);
                   setScheduleAlarmInitialStep("form");
                   setScheduleAlarmInitialValues(null);
+                  if (returnScheduleEditAlarm) {
+                    setEditingCustomAlarm({ type: "schedule", alarm: returnScheduleEditAlarm });
+                    setReturnScheduleEditAlarm(null);
+                  }
                 }}
                 onSaveComplete={handleScheduleAlarmSaved}
                 onRouteConfigured={
@@ -769,8 +836,8 @@ export function HomeScreen({
                   setEditingCustomAlarm(null);
                 }}
                 onResetRoutePress={(initialValues) => {
-                  getCurrentCoordinate().catch(() => null);
                   blurActiveElement();
+                  setReturnScheduleEditAlarm(initialValues?.sourceAlarm ?? editingCustomAlarm.alarm);
                   setEditingCustomAlarm(null);
                   setIsScheduleAlarmAddVisible(true);
                   setScheduleAlarmInitialStep("form");
@@ -791,6 +858,7 @@ export function HomeScreen({
                 }}
                 onChangeBusPress={() => {
                   blurActiveElement();
+                  setChangingGarageAlarm(editingCustomAlarm.alarm);
                   setEditingCustomAlarm(null);
                   setIsGarageDepartureAddVisible(true);
                 }}
@@ -803,6 +871,7 @@ export function HomeScreen({
               <FirstLastRouteDetailScreen
                 notificationId={firstLastRouteSummary?.notificationId}
                 routeSummary={firstLastRouteSummary}
+                onLoginRequired={onLogoutComplete}
                 onBackPress={() => {
                   blurActiveElement();
                   setIsRouteDetailVisible(false);
@@ -820,6 +889,7 @@ export function HomeScreen({
                 onHomeTabPress={setActiveHomeTab}
                 activeFirstLastScheduleType={activeFirstLastScheduleType}
                 onFirstLastScheduleTypeChange={setActiveFirstLastScheduleType}
+                onFirstLastReminderOffsetsChange={handleFirstLastReminderOffsetsChange}
                 onMyPagePress={handleMyPagePress}
                 onRouteDetailPress={handleRouteDetailPress}
                 onRouteSetupPress={handleRouteSetupPress}
@@ -861,9 +931,9 @@ const HomeDashboard = React.memo(function HomeDashboard({
   onGarageDepartureAddPress,
   onGarageAlarmEditPress,
   onFirstLastScheduleTypeChange,
+  onFirstLastReminderOffsetsChange,
   onHomeTabPress,
   onMyPagePress,
-  onFirstLastRouteSetupPress,
   firstLastRouteSummary,
   onRouteDeletePress,
   onRouteDetailPress,
@@ -886,7 +956,7 @@ const HomeDashboard = React.memo(function HomeDashboard({
       />
       <ScreenTransition
         transitionKey={activeHomeTab}
-        direction={activeHomeTab === "customAlarm" ? "forward" : "backward"}
+        direction={activeHomeTab === "firstLast" ? "forward" : "backward"}
         animateOnMount={false}
       >
         {activeHomeTab === "customAlarm" ? (
@@ -901,6 +971,7 @@ const HomeDashboard = React.memo(function HomeDashboard({
           <FirstLastRouteScreen
             activeScheduleType={activeFirstLastScheduleType}
             onScheduleTypeChange={onFirstLastScheduleTypeChange}
+            onReminderOffsetsChange={onFirstLastReminderOffsetsChange}
             onRouteDetailPress={onRouteDetailPress}
             onRouteSetupPress={onRouteSetupPress}
             onRouteDeletePress={onRouteDeletePress}

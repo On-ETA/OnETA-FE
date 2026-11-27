@@ -1,3 +1,9 @@
+export function createLocationPermissionError(canRequestPermission = false) {
+  const error = new Error("위치 권한이 허용되지 않았습니다.");
+  error.code = canRequestPermission ? "LOCATION_PERMISSION_REQUIRED" : "LOCATION_PERMISSION_DENIED";
+  return error;
+}
+
 export function getLocationErrorMessage(error) {
   if (error?.code === 1 || error?.code === "LOCATION_PERMISSION_DENIED") {
     return "위치 권한이 허용되지 않았습니다. 기기 설정에서 위치 권한을 허용해주세요.";

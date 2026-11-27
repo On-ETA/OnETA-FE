@@ -168,6 +168,25 @@ export function listenNotificationOpen(callback: (message: WebRemoteMessage) => 
   return () => navigator.serviceWorker.removeEventListener("message", listener);
 }
 
-export const getInitialFcmNotification = async () => null;
+export async function getInitialFcmNotification(): Promise<WebRemoteMessage | null> {
+  if (typeof window === "undefined") return null;
+
+  const url = new URL(window.location.href);
+  const openId = url.searchParams.get("notificationOpen");
+  if (!openId) return null;
+
+  url.searchParams.delete("notificationOpen");
+  window.history.replaceState(window.history.state, "", url);
+  try {
+    const cache = await window.caches.open("oneta-notification-open");
+    const cacheUrl = new URL("/oneta-notification-open", url.origin).href;
+    const pending = await (await cache.match(cacheUrl))?.json();
+    if (pending?.openId !== openId) return null;
+    await cache.delete(cacheUrl);
+    return Date.now() - pending.openedAt <= 5 * 60 * 1000 ? pending.payload : null;
+  } catch {
+    return null;
+  }
+}
 export const isHeadlessLaunch = async () => false;
 export const registerBackgroundFcmHandler = () => {};

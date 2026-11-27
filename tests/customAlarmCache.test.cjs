@@ -25,12 +25,21 @@ function fixture(cached = true, send, accessToken = 'access', globals = {}) {
   const auth = { getAccessToken: () => accessToken, getAuthSessionId: () => sessionId,
     subscribeAuthTokens: listener => { authListeners.add(listener); return () => authListeners.delete(listener); },
     setSession: token => { accessToken = token; sessionId++; authListeners.forEach(listener => listener()); } };
+  const cacheListeners = new Map();
+  const notifyCache = (key, value) => {
+    cacheListeners.get(key)?.forEach(listener => listener(value));
+  };
   const homeCache = { homeCacheKeys: keys,
     readHomeCache: (key, fallback) => cache.get(key) ?? fallback,
-    writeHomeCache: (key, value) => { cache.set(key, value); return value; },
+    writeHomeCache: (key, value) => { cache.set(key, value); notifyCache(key, value); return value; },
     readHomeCacheAsync: async (key, fallback) => cache.get(key) ?? fallback,
-    writeHomeCacheAsync: async (key, value) => { cache.set(key, value); return value; },
-    removeHomeCache: key => cache.delete(key) };
+    writeHomeCacheAsync: async (key, value) => { cache.set(key, value); notifyCache(key, value); return value; },
+    removeHomeCache: key => cache.delete(key),
+    subscribeHomeCache: (key, listener) => {
+      if (!cacheListeners.has(key)) cacheListeners.set(key, new Set());
+      cacheListeners.get(key).add(listener);
+      return () => cacheListeners.get(key)?.delete(listener);
+    } };
   const apiMocks = {
     '../homeCache': homeCache,
     '../auth/tokens': auth,
@@ -46,6 +55,17 @@ function fixture(cached = true, send, accessToken = 'access', globals = {}) {
     '../api/notifications/arrival': arrival,
     '../api/notifications/transit': transit,
   }, globals);
+  const preload = load('src/api/homePreload.js', {
+    './addresses': { getAddresses: async () => [] },
+    './mypage': { getMyPage: async () => ({}) },
+    './notifications/depot': depot,
+    './notifications/arrival': arrival,
+    './notifications/transit': {
+      TRANSIT_SCHEDULE_TYPES: transit.TRANSIT_SCHEDULE_TYPES,
+      getTransitNotifications: async () => [],
+    },
+    './homeCache': homeCache,
+  });
 
   function mount(refreshKey = 0) {
     const state = [], effects = [], pending = [];
@@ -86,7 +106,7 @@ function fixture(cached = true, send, accessToken = 'access', globals = {}) {
     };
     return { render, state, unmount: () => effects.forEach(effect => effect?.cleanup?.()) };
   }
-  return { cache, requests, events, mount, auth, arrival, depot, transit };
+  return { cache, requests, events, mount, auth, arrival, depot, transit, preload };
 }
 
 test('custom alarms reuse cached lists on entry even after a saved alarm increased the refresh key', async () => {
@@ -106,6 +126,30 @@ test('missing caches fetch my and schedules once and subsequent entry uses the s
   screen.unmount();
   await f.mount().render();
   assert.equal(f.requests.length, 2);
+});
+
+test('login preload cannot supersede the first visible depot and schedule requests', async () => {
+  const depot = deferred(), schedule = deferred();
+  const f = fixture(false, ({ path }) => path.endsWith('/my') ? depot.promise : schedule.promise);
+  const screen = f.mount();
+  await screen.render();
+  const loading = f.preload.preloadHomeCache();
+  await new Promise(setImmediate);
+  assert.deepEqual(f.requests.map(request => request.path).sort(), [
+    '/api/notifications/depot/my',
+    '/api/notifications/schedules',
+  ]);
+
+  depot.resolve({ code: 'SUCCESS', data: [{ userBusId: 12 }] });
+  await new Promise(setImmediate);
+  assert.equal(screen.state[0][0].userBusId, 12);
+  assert.equal(screen.state[1].length, 0);
+
+  schedule.resolve({ code: 'SUCCESS', data: [{ notificationId: 34 }] });
+  await loading;
+  await new Promise(setImmediate);
+  assert.equal(screen.state[1][0].notificationId, 34);
+  screen.unmount();
 });
 
 test('normal FCM refreshes only schedules while mounted and later reentry uses the refreshed cache', async () => {
@@ -131,6 +175,28 @@ test('depot FCM outside custom alarms refreshes only my and next entry uses its 
   assert.equal(f.cache.has('schedules'), true);
   await f.mount().render();
   assert.equal(f.requests.length, 1);
+});
+
+test('the deployed depot push format refreshes the visible alarm once and shows its disabled state', async () => {
+  const f = fixture(true, async () => ({ code: 'SUCCESS', data: [{ userBusId: 42, active: false }] }));
+  f.cache.set('depot', [{ userBusId: 42, enabled: true }]);
+  const screen = f.mount();
+  await screen.render();
+  assert.equal(screen.state[0][0].enabled, true);
+
+  const message = { messageId: 'depot-departure', data: { user_bus_id: '42' } };
+  const received = f.events.invalidateNotifications(message);
+  assert.equal(f.requests.length, 1);
+  const opened = f.events.invalidateNotifications({ ...message, data: { ...message.data, type: 'depot' } });
+  assert.equal(received, opened);
+  await Promise.all([received, opened]);
+  await screen.render();
+
+  assert.deepEqual(f.requests.map(request => request.path), ['/api/notifications/depot/my']);
+  assert.equal(screen.state[0][0].userBusId, 42);
+  assert.equal(screen.state[0][0].enabled, false);
+  assert.equal(f.cache.has('schedules'), true);
+  screen.unmount();
 });
 
 test('a failed depot refresh does not affect the schedules cache', async () => {
@@ -165,7 +231,7 @@ test('firstandlast FCM fetches only first and last transit APIs even with custom
 
 test('missing and unknown FCM types never fetch lists or remove unrelated caches', async () => {
   const f = fixture();
-  for (const message of [undefined, {}, { data: { type: 'unknown' } }]) {
+  for (const message of [undefined, {}, { data: { user_bus_id: ' ' } }, { data: { type: 'unknown', user_bus_id: '42' } }]) {
     await f.events.invalidateNotifications(message);
   }
   assert.equal(f.requests.length, 0);
@@ -365,4 +431,148 @@ test('a throwing subscriber cannot stop other screens from receiving an update',
   f.events.subscribeNotifications(() => received++);
   await f.events.invalidateNotifications({ data: { type: 'normal' } });
   assert.equal(received, 1);
+});
+
+test('early login preload shares in-flight depot and schedule requests with a mounted custom alarms screen', async () => {
+  const depot = deferred(), schedule = deferred();
+  const f = fixture(false, ({ path }) => path.endsWith('/my') ? depot.promise : schedule.promise);
+  const loading = f.preload.preloadHomeCache();
+  await new Promise(setImmediate);
+  assert.deepEqual(f.requests.map(request => request.path).sort(), [
+    '/api/notifications/depot/my',
+    '/api/notifications/schedules',
+  ]);
+
+  const screen = f.mount();
+  await screen.render();
+  assert.equal(f.requests.length, 2);
+
+  depot.resolve({ code: 'SUCCESS', data: [{ userBusId: 55 }] });
+  schedule.resolve({ code: 'SUCCESS', data: [{ notificationId: 66 }] });
+  await loading;
+  await new Promise(setImmediate);
+  assert.equal(screen.state[0][0].userBusId, 55);
+  assert.equal(screen.state[1][0].notificationId, 66);
+  screen.unmount();
+});
+
+test('startup cache hydration restores AsyncStorage alarm lists synchronously and notifies subscribers on background refresh', async () => {
+  const storage = new Map([
+    ['oneta.homeCache.depotNotifications', JSON.stringify([{ userBusId: 10, routeNumber: '100', enabled: true }])],
+    ['oneta.homeCache.scheduleNotifications', JSON.stringify([{ notificationId: 20, routeName: '출근', enabled: true }])],
+  ]);
+  const homeCache = load('src/api/homeCache.js', {
+    'react-native': { Platform: { OS: 'android' } },
+    '@react-native-async-storage/async-storage': {
+      getItem: async key => storage.get(key) ?? null,
+      setItem: async (key, value) => { storage.set(key, value); },
+      removeItem: async key => { storage.delete(key); },
+    },
+  });
+
+  assert.equal(homeCache.readHomeCache(homeCache.homeCacheKeys.depotNotifications), null);
+  await homeCache.hydrateHomeCache();
+  assert.equal(homeCache.readHomeCache(homeCache.homeCacheKeys.depotNotifications)[0].userBusId, 10);
+  assert.equal(homeCache.readHomeCache(homeCache.homeCacheKeys.scheduleNotifications)[0].notificationId, 20);
+
+  const updates = [];
+  const unsubscribe = homeCache.subscribeHomeCache(homeCache.homeCacheKeys.depotNotifications, value => updates.push(value));
+  homeCache.writeHomeCache(homeCache.homeCacheKeys.depotNotifications, [{ userBusId: 10, enabled: false }]);
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0][0].enabled, false);
+  unsubscribe();
+  homeCache.writeHomeCache(homeCache.homeCacheKeys.depotNotifications, [{ userBusId: 10, enabled: true }]);
+  assert.equal(updates.length, 1);
+});
+
+test('startup revalidation silently updates already-displayed cached alarms without flashing loading state', async () => {
+  const depot = deferred(), schedule = deferred();
+  const f = fixture(true, ({ path }) => path.endsWith('/my') ? depot.promise : schedule.promise);
+  f.cache.set('depot', [{ userBusId: 1, enabled: true }]);
+  f.cache.set('schedules', [{ notificationId: 2, routeName: '기존', enabled: true }]);
+
+  const screen = f.mount();
+  await screen.render();
+  assert.equal(screen.state[0][0].enabled, true);
+  assert.equal(screen.state[1][0].routeName, '기존');
+  assert.equal(screen.state[2], false);
+  assert.equal(screen.state[4], false);
+
+  const revalidating = f.preload.prefetchCustomAlarms({ revalidateCached: true });
+  await new Promise(setImmediate);
+  assert.equal(screen.state[2], false);
+  assert.equal(screen.state[4], false);
+
+  depot.resolve({ code: 'SUCCESS', data: [{ userBusId: 1, active: false }] });
+  schedule.resolve({ code: 'SUCCESS', data: [{ notificationId: 2, routeName: '갱신됨', isActive: true }] });
+  await revalidating;
+  await new Promise(setImmediate);
+
+  assert.equal(screen.state[0][0].enabled, false);
+  assert.equal(screen.state[1][0].routeName, '갱신됨');
+  screen.unmount();
+});
+
+test('custom alarms render section skeleton placeholders instead of loading text boxes when cache is empty', () => {
+  const created = [];
+  const react = {
+    createElement: (type, props, ...children) => {
+      const node = { type, props: props ?? {}, children };
+      created.push(node);
+      return node;
+    },
+    useRef: initial => ({ current: initial }),
+    useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
+    useEffect: () => {},
+  };
+  const { CustomAlarmScreen } = load('src/screens/home/custom-alarm/CustomAlarmScreen.js', {
+    react,
+    'react-native': { Platform: { OS: 'android', select: options => options.android }, StyleSheet: { create: value => value } },
+    '../../../theme': { colors: {}, typography: {} },
+    '../../../api/homeCache': { homeCacheKeys: { depotNotifications: 'depot', scheduleNotifications: 'schedules' }, readHomeCache: (_, fallback) => fallback },
+  });
+
+  CustomAlarmScreen({});
+  assert.ok(created.some(node => typeof node.type === 'function' && node.type.name === 'GarageAlarmSkeletonList'));
+  assert.ok(created.some(node => typeof node.type === 'function' && node.type.name === 'ScheduleAlarmSkeletonList'));
+  assert.ok(!created.some(node => typeof node.type === 'function' && node.type.name === 'EmptyAlarmBox'));
+});
+
+test('a slow startup revalidation GET cannot revert a user status toggle completed while the GET was in flight', async () => {
+  const staleDepotGet = deferred();
+  const staleScheduleGet = deferred();
+  const f = fixture(true, ({ path, method }) => {
+    if (method === 'GET' && path.endsWith('/my')) return staleDepotGet.promise;
+    if (method === 'GET' && path.endsWith('/schedules')) return staleScheduleGet.promise;
+    return Promise.resolve({ code: 'SUCCESS', data: {} });
+  });
+  f.cache.set('depot', [{ userBusId: 1, enabled: true, raw: { userBusId: 1, active: true } }]);
+  f.cache.set('schedules', [{ notificationId: 2, enabled: true, raw: { notificationId: 2, isActive: true }, payload: {} }]);
+
+  const screen = f.mount();
+  await screen.render();
+
+  // Start slow background revalidation before the user toggles status.
+  const revalidating = f.preload.prefetchCustomAlarms({ revalidateCached: true });
+  await new Promise(setImmediate);
+
+  // User toggles both alarms OFF while revalidation is still in flight.
+  await f.depot.updateDepotNotificationStatus({ userBusId: 1, active: false });
+  await f.arrival.updateArrivalNotificationStatus({ id: 2, payload: { isActive: false } });
+  await new Promise(setImmediate);
+  assert.equal(screen.state[0][0].enabled, false);
+  assert.equal(screen.state[1][0].enabled, false);
+
+  // Stale revalidation responses arrive late with the old enabled=true state.
+  staleDepotGet.resolve({ code: 'SUCCESS', data: [{ userBusId: 1, active: true }] });
+  staleScheduleGet.resolve({ code: 'SUCCESS', data: [{ notificationId: 2, isActive: true }] });
+  await revalidating;
+  await new Promise(setImmediate);
+
+  // User's toggle must NOT be reverted!
+  assert.equal(f.cache.get('depot')[0].enabled, false);
+  assert.equal(f.cache.get('schedules')[0].enabled, false);
+  assert.equal(screen.state[0][0].enabled, false);
+  assert.equal(screen.state[1][0].enabled, false);
+  screen.unmount();
 });

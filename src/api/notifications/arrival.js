@@ -10,7 +10,54 @@ import {
 
 const SCHEDULE_NOTIFICATIONS_ENDPOINT = "/api/notifications/schedules";
 const ARRIVAL_NOTIFICATIONS_ENDPOINT = "/api/notifications/arrival";
+const ARRIVAL_ABORT_MESSAGE = "일정 목록 요청이 취소되었습니다.";
 let arrivalListRequestId = 0;
+let inFlightArrivalRequest = null;
+
+function createArrivalAbortError() {
+  return Object.assign(new Error(ARRIVAL_ABORT_MESSAGE), { name: "AbortError" });
+}
+
+function joinInFlightArrivalRequest(entry, signal) {
+  if (signal?.aborted) {
+    return Promise.reject(createArrivalAbortError());
+  }
+
+  entry.waiters += 1;
+  let settled = false;
+
+  return new Promise((resolve, reject) => {
+    const releaseWaiter = (aborted) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener("abort", onAbort);
+      entry.waiters = Math.max(0, entry.waiters - 1);
+      if (aborted && entry.waiters === 0 && entry.controller) {
+        entry.controller.abort();
+        if (inFlightArrivalRequest === entry) {
+          inFlightArrivalRequest = null;
+        }
+      }
+    };
+
+    const onAbort = () => {
+      releaseWaiter(true);
+      reject(createArrivalAbortError());
+    };
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+    entry.promise.then(
+      (value) => {
+        releaseWaiter(false);
+        resolve(value);
+      },
+      (error) => {
+        releaseWaiter(false);
+        reject(error);
+      },
+    );
+  });
+}
 
 function buildArrivalNotificationEndpoint(id) {
   return `${ARRIVAL_NOTIFICATIONS_ENDPOINT}/${encodeURIComponent(id)}`;
@@ -250,33 +297,66 @@ export async function getArrivalNotifications({
   signal,
 } = {}) {
   const sessionId = getAuthSessionId?.();
-  if (signal?.aborted) throw Object.assign(new Error("일정 목록 요청이 취소되었습니다."), { name: "AbortError" });
+  if (signal?.aborted) throw createArrivalAbortError();
   if (!forceRefresh) {
     const cachedNotifications = readHomeCache(homeCacheKeys.scheduleNotifications);
 
     if (cachedNotifications) {
       return cachedNotifications;
     }
+
+    if (
+      inFlightArrivalRequest &&
+      inFlightArrivalRequest.sessionId === sessionId &&
+      inFlightArrivalRequest.accessToken === accessToken
+    ) {
+      return joinInFlightArrivalRequest(inFlightArrivalRequest, signal);
+    }
   }
 
   const requestId = ++arrivalListRequestId;
-  const response = await requestArrivalNotificationJson({
-    path: SCHEDULE_NOTIFICATIONS_ENDPOINT,
-    method: "GET",
-    accessToken,
-    signal,
-    errorMessage: "도착 알림 목록을 불러오지 못했습니다.",
-  });
+  const requestController = forceRefresh ? null : new AbortController();
+  const fetchSignal = forceRefresh ? signal : requestController.signal;
 
-  if (signal?.aborted || requestId !== arrivalListRequestId || sessionId !== getAuthSessionId?.()) {
-    throw Object.assign(new Error("일정 목록 요청이 취소되었습니다."), { name: "AbortError" });
+  const requestPromise = (async () => {
+    const response = await requestArrivalNotificationJson({
+      path: SCHEDULE_NOTIFICATIONS_ENDPOINT,
+      method: "GET",
+      accessToken,
+      signal: fetchSignal,
+      errorMessage: "도착 알림 목록을 불러오지 못했습니다.",
+    });
+
+    if (fetchSignal?.aborted || requestId !== arrivalListRequestId || sessionId !== getAuthSessionId?.()) {
+      throw createArrivalAbortError();
+    }
+    return writeHomeCache(
+      homeCacheKeys.scheduleNotifications,
+      pickArrivalNotificationList(response)
+        .filter((notification) => !isHiddenArrivalNotification(notification))
+        .map(normalizeArrivalNotification),
+    );
+  })();
+
+  const entry = {
+    sessionId,
+    accessToken,
+    promise: requestPromise,
+    controller: requestController,
+    waiters: 0,
+  };
+  inFlightArrivalRequest = entry;
+  requestPromise.finally(() => {
+    if (inFlightArrivalRequest === entry) {
+      inFlightArrivalRequest = null;
+    }
+  }).catch(() => null);
+
+  if (forceRefresh) {
+    return requestPromise;
   }
-  return writeHomeCache(
-    homeCacheKeys.scheduleNotifications,
-    pickArrivalNotificationList(response)
-      .filter((notification) => !isHiddenArrivalNotification(notification))
-      .map(normalizeArrivalNotification),
-  );
+
+  return joinInFlightArrivalRequest(entry, signal);
 }
 
 export async function createArrivalNotification({
@@ -388,6 +468,10 @@ export async function updateArrivalNotification({
     errorMessage: "도착 알림 수정에 실패했습니다.",
   });
 
+  // Invalidate any older in-flight list GET so stale revalidation cannot revert this edit.
+  arrivalListRequestId += 1;
+  inFlightArrivalRequest = null;
+
   updateScheduleNotificationsCache(id, (notification) =>
     normalizeArrivalNotification({
       ...notification.raw,
@@ -429,6 +513,10 @@ export async function updateArrivalNotificationStatus({
     signal,
     errorMessage: "도착 알림 상태 변경에 실패했습니다.",
   });
+
+  // Invalidate any older in-flight list GET so stale revalidation cannot revert this toggle.
+  arrivalListRequestId += 1;
+  inFlightArrivalRequest = null;
 
   updateScheduleNotificationsCache(id, (notification) => ({
     ...notification,

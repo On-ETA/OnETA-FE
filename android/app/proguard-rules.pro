@@ -18,3 +18,7 @@
 # https://github.com/expo/expo/blob/main/packages/expo-modules-core/android/proguard-rules.pro
 -keep interface expo.modules.kotlin.records.Record
 -keep @interface expo.modules.kotlin.records.Field { *; }
+
+# Keep OnETA custom native modules and alarm BroadcastReceivers under R8 release optimization.
+-keep class com.oneta.app.OnetaAlarm** { *; }
+-keep class com.oneta.app.OnetaGeocoder** { *; }

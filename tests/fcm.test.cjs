@@ -306,6 +306,34 @@ test("requests respect an already-aborted signal and preserve AbortError", async
     (error) => error.name === "AbortError");
 });
 
+test("requests keep the timeout and cancellation active while reading a response body", async () => {
+  for (const cancel of [false, true]) {
+    const bodyStarted = deferred();
+    const controller = new AbortController();
+    const { requestJson } = load("src/api/client.js", {
+      "./auth/authEvents": { notifyAuthRequired() {} },
+    }, {
+      fetch: async (_, { signal }) => ({
+        ok: true,
+        text: () => new Promise((resolve, reject) => {
+          signal.addEventListener("abort", () => {
+            reject(Object.assign(new Error("body aborted"), { name: "AbortError" }));
+          }, { once: true });
+          bodyStarted.resolve();
+        }),
+      }),
+    });
+    const request = requestJson({
+      path: "/test", signal: controller.signal, timeoutMs: cancel ? 0 : 25,
+      timeoutMessage: "body timed out",
+    });
+    const outcome = assert.rejects(request, cancel ? { name: "AbortError" } : { message: "body timed out" });
+    await bodyStarted.promise;
+    if (cancel) controller.abort();
+    await outcome;
+  }
+});
+
 test("background handler persists receipt metadata, not notification contents", async () => {
   let handler, stored;
   const fcm = load("src/service/fcm.ts", {
@@ -371,26 +399,113 @@ test("a background schedule refresh failure does not prevent subsequent FCM refr
   assert.equal(calls, 2);
 });
 
-test("notification navigation waits for navigation readiness and authenticated home", () => {
+function notificationNavigationFixture({ refresh = () => Promise.resolve([]) } = {}) {
   let ready = false, accessToken = null, current = "Login";
+  let sessionId = 1;
   const navigated = [];
   const ref = { isReady: () => ready, getCurrentRoute: () => ({ name: current }),
-    reset: (state) => navigated.push(state.routes[state.index].name) };
+    reset: (state) => navigated.push(state) };
+  const events = {
+    invalidateNotifications: refresh,
+    FCM_NOTIFICATION_TYPES: { schedule: 'normal', transit: 'firstandlast', depot: 'depot' },
+  };
+  const destination = load('src/notifications/destination.js', {
+    './events': events,
+    '../api/notifications/transit': { TRANSIT_SCHEDULE_TYPES: { first: 'FIRST_TRANSIT', last: 'LAST_TRANSIT' } },
+  });
   const nav = load("src/notifications/navigation.js", {
     "@react-navigation/native": { createNavigationContainerRef: () => ref },
-    "../api/auth/tokens": { getAccessToken: () => accessToken },
-    "../navigation/routes": { routes: { login: "Login", home: "Home" } },
+    "../api/auth/tokens": { getAccessToken: () => accessToken, getAuthSessionId: () => sessionId },
+    "../navigation/routes": { routes: { login: "Login", home: "Home", notificationDetail: "NotificationDetail" } },
+    "./destination": destination,
+    "./events": events,
   });
-  nav.openNotificationHome();
-  ready = true;
-  nav.flushNotificationNavigation();
-  accessToken = "a";
-  nav.flushNotificationNavigation();
-  assert.equal(navigated.length, 0);
-  current = "Home";
-  nav.flushNotificationNavigation();
-  nav.flushNotificationNavigation();
-  assert.deepEqual(navigated, ["Home"]);
+  return {
+    ...nav, navigated,
+    setReady() { ready = true; },
+    setSession(token) { accessToken = token; sessionId++; },
+    setRoute(route) { current = route; },
+    activeRoute() { const state = navigated.at(-1); return state?.routes[state.index]; },
+  };
+}
+
+test("a cold-start notification with an ID opens its own detail once navigation and auth are ready", () => {
+  const f = notificationNavigationFixture();
+  f.openNotification({ data: { type: 'normal', notificationId: '42' } });
+  f.setReady();
+  f.flushNotificationNavigation();
+  f.setSession('signed-in');
+  f.flushNotificationNavigation();
+  assert.equal(f.navigated.length, 0);
+  f.setRoute('Home');
+  f.flushNotificationNavigation();
+  f.flushNotificationNavigation();
+  assert.equal(f.navigated.length, 1);
+  assert.equal(f.navigated[0].routes[0].name, 'Home');
+  assert.equal(f.activeRoute().name, 'NotificationDetail');
+  assert.equal(f.activeRoute().params.kind, 'schedule');
+  assert.equal(f.activeRoute().params.notificationId, '42');
+});
+
+test("transit and legacy depot IDs open their own details", async () => {
+  const f = notificationNavigationFixture();
+  f.setReady(); f.setSession('signed-in'); f.setRoute('Home');
+  f.openNotification({ data: { type: 'firstandlast', notificationId: '17' } });
+  assert.equal(f.activeRoute().params.kind, 'transit');
+  assert.equal(f.activeRoute().params.notificationId, '17');
+  f.openNotification({ data: { user_bus_id: '75' } });
+  await new Promise(setImmediate);
+  assert.equal(f.activeRoute().params.kind, 'depot');
+  assert.equal(f.activeRoute().params.notificationId, '75');
+});
+
+test("old schedule notifications select an exact name and arrival time and leave ambiguous routes on the list", async () => {
+  const message = { data: { type: 'normal' }, notification: { title: '내 일정 · 출발까지 5분',
+    body: '출근\n출발 권장 시간 08:15 · 목표 도착 09:00\n예상 소요 시간: 45분' } };
+  const matching = { notificationId: 42, routeName: '출근', arrivalTime: '09:00' };
+  const results = [{ status: 'fulfilled', value: [matching, { ...matching, notificationId: 43, arrivalTime: '10:00' }] }];
+  const f = notificationNavigationFixture();
+  f.setReady(); f.setSession('signed-in'); f.setRoute('Home');
+  f.openNotification(message, Promise.resolve(results));
+  await new Promise(setImmediate);
+  assert.equal(f.activeRoute().params.notificationId, '42');
+
+  results[0].value.push({ ...matching, notificationId: 44 });
+  f.openNotification(message, Promise.resolve(results));
+  await new Promise(setImmediate);
+  assert.equal(f.activeRoute().name, 'Home');
+});
+
+test("old first and last route pushes disambiguate the same endpoints by schedule type", async () => {
+  const route = { originAddress: '집', destinationAddress: '역' };
+  const results = [
+    { status: 'fulfilled', scheduleType: 'FIRST_TRANSIT', value: [{ notificationId: 40, route }] },
+    { status: 'fulfilled', scheduleType: 'LAST_TRANSIT', value: [{ notificationId: 41, route }] },
+  ];
+  const f = notificationNavigationFixture();
+  f.setReady(); f.setSession('signed-in'); f.setRoute('Home');
+  f.openNotification({ data: { type: 'firstandlast' }, notification: {
+    title: '막차 · 출발까지 10분', body: '집 → 역\n출발 권장 시간 23:10',
+  } }, Promise.resolve(results));
+  await new Promise(setImmediate);
+  assert.equal(f.activeRoute().params.notificationId, '41');
+});
+
+test("a newer notification or auth change prevents stale legacy routing", async () => {
+  const message = { data: { type: 'normal' }, notification: { body: '출근' } };
+  const results = [{ status: 'fulfilled', value: [{ notificationId: 42, routeName: '출근' }] }];
+  const f = notificationNavigationFixture();
+  f.setReady(); f.setSession('signed-in'); f.setRoute('Home');
+  f.openNotification(message, Promise.resolve(results));
+  f.openNotification({ data: { type: 'firstandlast', notificationId: '17' } });
+  await new Promise(setImmediate);
+  assert.equal(f.navigated.length, 1);
+  assert.equal(f.activeRoute().params.notificationId, '17');
+
+  f.openNotification(message, Promise.resolve(results));
+  f.setSession('different-user');
+  await new Promise(setImmediate);
+  assert.equal(f.navigated.length, 1);
 });
 
 test("web FCM adapter never imports a native Firebase module", async () => {
@@ -398,6 +513,40 @@ test("web FCM adapter never imports a native Firebase module", async () => {
   assert.equal(fcm.supportsFcm, false);
   assert.equal(await fcm.getFcmToken(), null);
   fcm.registerBackgroundFcmHandler();
+});
+
+test("a web notification opened with no tab hands off the message once without putting it in the URL", async () => {
+  let clickListener;
+  let openedPath;
+  let clickFinished;
+  const entries = new Map();
+  const cache = {
+    put: async (key, value) => entries.set(key, value),
+    match: async key => entries.get(key),
+    delete: async key => entries.delete(key),
+  };
+  const caches = { open: async () => cache };
+  const origin = 'https://oneta.example';
+  vm.runInNewContext(fs.readFileSync('public/firebase-messaging-sw.js', 'utf8'), {
+    self: { location: { origin, href: origin + '/firebase-messaging-sw.js' },
+      addEventListener: (_, listener) => { clickListener = listener; } },
+    clients: { matchAll: async () => [], openWindow: async path => { openedPath = path; } },
+    importScripts() {}, URL, Response, caches, crypto: { randomUUID: () => 'open-token' },
+  });
+  const payload = { data: { type: 'normal', notificationId: '42' }, notification: { body: 'private schedule' } };
+  clickListener({ notification: { data: { FCM_MSG: payload }, close() {} }, stopImmediatePropagation() {},
+    waitUntil: promise => { clickFinished = promise; } });
+  await clickFinished;
+  assert.equal(openedPath, '/?notificationOpen=open-token');
+  const window = {
+    location: { href: origin + openedPath }, caches,
+    history: { replaceState: (_, title, url) => { window.location.href = url.href; } },
+  };
+  const fcm = load('src/service/fcm.web.ts', {}, { window, URL });
+  assert.equal((await fcm.getInitialFcmNotification()).data.notificationId, '42');
+  assert.equal(entries.size, 0);
+  assert.equal(window.location.href, origin + '/');
+  assert.equal(await fcm.getInitialFcmNotification(), null);
 });
 
 test("FCM API preserves the backend device-token contract", async () => {

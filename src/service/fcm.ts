@@ -16,7 +16,7 @@ import {
   setBackgroundMessageHandler,
   type RemoteMessage,
 } from "@react-native-firebase/messaging";
-import { PermissionsAndroid, Platform } from "react-native";
+import { NativeModules, PermissionsAndroid, Platform } from "react-native";
 import { getAccessToken, hydrateAuthTokens } from "../api/auth/tokens";
 import { invalidateNotifications } from "../notifications/events";
 
@@ -81,6 +81,36 @@ export function registerBackgroundFcmHandler() {
       messageId: message.messageId ?? null,
       receivedAt: Date.now(),
     }));
+    try {
+      if (Platform.OS === "ios" && NativeModules?.OnetaIosAlarm) {
+        const storedMode = await AsyncStorage.getItem?.("oneta.notifications.alarmMode.v1");
+        const rawTitle = message.notification?.title ?? message.data?.title ?? "";
+        const rawBody = message.notification?.body ?? message.data?.body ?? "";
+        const hasVisibleContent = Boolean(String(rawTitle).trim() || String(rawBody).trim());
+        const iosUserInfo = {
+          ...(message.data ?? {}),
+          "gcm.message_id": message.messageId ?? `local-${Date.now()}`,
+        };
+        if (storedMode === "persistent" && hasVisibleContent) {
+          NativeModules.OnetaIosAlarm.presentLocalAlarm?.(
+            String(rawTitle).trim() || "ON-ETA 알람",
+            String(rawBody),
+            iosUserInfo,
+          );
+        } else if (hasVisibleContent && !message.notification && NativeModules.OnetaIosAlarm.presentHeadsUpNotification) {
+          const storedHeadsUp = await AsyncStorage.getItem?.("oneta.notifications.headsUpEnabled.v1");
+          if (storedHeadsUp === "true") {
+            NativeModules.OnetaIosAlarm.presentHeadsUpNotification(
+              String(rawTitle).trim() || "ON-ETA 알림",
+              String(rawBody),
+              iosUserInfo,
+            );
+          }
+        }
+      }
+    } catch {
+      // Never block background cache refresh if native alarm dispatch fails.
+    }
     try {
       if (!getAccessToken()) await hydrateAuthTokens();
       await invalidateNotifications(message, { persist: true });

@@ -18,7 +18,7 @@ import HiddenIcon from "../../assets/images/icon_password_hidden.svg";
 import VisibleIcon from "../../assets/images/icon_visible.svg";
 import { colors, layout, typography } from "../theme";
 
-export function ChangePasswordScreen({ onBackPress }) {
+export function ChangePasswordScreen({ onBackPress, onConfirmPress }) {
   const { height, width } = useWindowDimensions();
   const frameWidth = Math.min(width, layout.mobileFrameWidth);
   const [currentPassword, setCurrentPassword] = useState("");
@@ -38,6 +38,10 @@ export function ChangePasswordScreen({ onBackPress }) {
   };
 
   const handleConfirmPress = async () => {
+    if (isSubmitting) {
+      return;
+    }
+
     clearStatus();
     setIsSubmitting(true);
 
@@ -52,6 +56,7 @@ export function ChangePasswordScreen({ onBackPress }) {
       setNewPasswordConfirm("");
       setStatusType("success");
       setStatusMessage("비밀번호가 변경되었습니다.");
+      onConfirmPress?.();
     } catch (error) {
       setStatusType("error");
       setStatusMessage(getPasswordErrorMessage(error));
@@ -101,7 +106,7 @@ export function ChangePasswordScreen({ onBackPress }) {
         />
 
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
           style={styles.keyboardContainer}
         >
           <ScrollView
@@ -280,9 +285,13 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   inputWrap: {
+    width: "100%",
+    alignSelf: "stretch",
     justifyContent: "center",
   },
   input: {
+    width: "100%",
+    alignSelf: "stretch",
     height: 54,
     borderRadius: 8,
     borderWidth: 1,

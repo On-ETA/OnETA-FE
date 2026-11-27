@@ -9,6 +9,7 @@ const path = require('node:path');
 const androidFile = 'android/src/main/java/com/mjstudio/reactnativenavermap/mapview/RNCNaverMapView.kt';
 const iosHeader = 'ios/RNCNaverMapViewImpl.h';
 const iosFile = 'ios/RNCNaverMapViewImpl.mm';
+const iosPodspec = 'mj-studio-react-native-naver-map.podspec';
 
 function replaceOnce(source, before, after, file) {
   if (source.includes(after)) return source;
@@ -58,13 +59,20 @@ function patchSource(file, source) {
   runOnMainAfter(0.1, ^{ [self notifyMapLoaded]; });`, file);
     return result;
   }
+  if (file === iosPodspec) {
+    // The bridge uses geometry classes directly. Dynamic linkage needs the
+    // framework on the bridge's link line, even when NMapsMap installs it.
+    return replaceOnce(text,
+      '  s.dependency "NMapsMap", "3.23.2"',
+      '  s.dependency "NMapsMap", "3.23.2"\n  s.frameworks = "NMapsGeometry"', file);
+  }
   throw new Error(`Unknown patch target: ${file}`);
 }
 
 function applyPatch(root = path.resolve(__dirname, '../node_modules/@mj-studio/react-native-naver-map')) {
   const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  if (version !== '2.9.0') throw new Error(`Review the native map loading patch before upgrading from 2.9.0 to ${version}`);
-  const updates = [androidFile, iosHeader, iosFile].map(file => {
+  if (version !== '2.9.0') throw new Error(`Review the native map patches before upgrading from 2.9.0 to ${version}`);
+  const updates = [androidFile, iosHeader, iosFile, iosPodspec].map(file => {
     const target = path.join(root, file);
     const before = fs.readFileSync(target, 'utf8');
     return { target, before, after: patchSource(file, before) };
@@ -76,6 +84,6 @@ function applyPatch(root = path.resolve(__dirname, '../node_modules/@mj-studio/r
 
 if (require.main === module) {
   applyPatch();
-  console.log('Naver map loading-complete patch applied. Rebuild native apps to use it.');
+  console.log('Naver map native patches applied. Rebuild native apps to use them.');
 }
-module.exports = { applyPatch, patchSource, androidFile, iosHeader, iosFile };
+module.exports = { applyPatch, patchSource, androidFile, iosHeader, iosFile, iosPodspec };

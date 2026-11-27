@@ -19,9 +19,33 @@ test('EAS excludes dev-only sources while retaining runtime assets and installat
   for (const file of ['tests/fixture.json', 'src/api/test/fcm.js', 'docs/notes.md', '.vscode/settings.json', 'dist/index.html', '.tools/cache.bin']) {
     assert.equal(easPolicy.ignores(file), true, file);
   }
-  for (const file of ['App.js', 'index.js', 'app.json', 'src/screens/HomeScreen.js', 'assets/images/logo_t.svg',
+  for (const file of ['App.js', 'index.js', 'app.json', 'app.config.js', 'src/screens/HomeScreen.js', 'assets/images/logo_t.svg',
     'public/images/memo.svg', 'google-services.json', 'android/app/google-services.json',
     'android/app/debug.keystore', 'scripts/patch-naver-map-loaded.cjs', 'package-lock.json', '.env.example']) {
     assert.equal(easPolicy.ignores(file), false, file);
+  }
+});
+
+test('app.config.js selects iOS aps-environment by EAS build profile while preserving app.json fields', () => {
+  const { getConfig } = require('@expo/config');
+  const previous = process.env.EAS_BUILD_PROFILE;
+  const cases = [
+    [undefined, 'development'],
+    ['development', 'development'],
+    ['ios-simulator', 'development'],
+    ['preview', 'production'],
+    ['production', 'production'],
+  ];
+  try {
+    for (const [profile, expected] of cases) {
+      if (profile === undefined) delete process.env.EAS_BUILD_PROFILE;
+      else process.env.EAS_BUILD_PROFILE = profile;
+      const { exp } = getConfig(process.cwd(), { skipSDKVersionRequirement: true });
+      assert.equal(exp.ios.bundleIdentifier, 'com.oneta.app');
+      assert.equal(exp.ios.entitlements['aps-environment'], expected, `profile=${profile}`);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.EAS_BUILD_PROFILE;
+    else process.env.EAS_BUILD_PROFILE = previous;
   }
 });

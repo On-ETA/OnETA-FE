@@ -10,9 +10,9 @@ function load(file, mocks = {}, globals = {}) {
   vm.runInNewContext(code, { exports, AbortController, ...globals, require: name => mocks[name] ?? {} });
   return exports;
 }
-function fixture(fallbackToRoadAddress = false, request = async () => []) {
+function fixture(request = async () => []) {
   const slots = [], effects = [], timers = new Map(), calls = [];
-  let cursor = 0, now = 0, timerId = 0, props = { keyword: '', fallbackToRoadAddress };
+  let cursor = 0, now = 0, timerId = 0, props = { keyword: '' };
   const react = {
     useRef: initial => slots[cursor++] ??= { current: initial },
     useState(initial) {
@@ -57,21 +57,18 @@ function fixture(fallbackToRoadAddress = false, request = async () => []) {
   };
 }
 
-for (const fallback of [false, true]) {
-  test((fallback ? 'address registration' : 'origin/destination') + ' uses the latest input every second without waiting for typing to stop', async () => {
-    const f = fixture(fallback); f.input('S'); await f.advance(300); f.input('Se');
-    await f.advance(900); f.input('Seoul'); await f.advance(999); assert.equal(f.calls.length, 0);
-    await f.advance(1000); assert.equal(f.calls[0].keyword, 'Seoul');
-    await f.advance(1100); f.input('Seoul S'); await f.advance(1900); f.input('Seoul Statio');
-    await f.advance(2000); assert.equal(f.calls[1].keyword, 'Seoul Statio');
-    assert.equal(f.calls[0].at, 1000); assert.equal(f.calls[1].at, 2000);
-    assert.equal(f.calls[1].fallbackToRoadAddress, fallback);
-    await f.advance(10000); assert.equal(f.calls.length, 2); f.unmount();
-  });
-}
+test('address search uses the latest input every second without waiting for typing to stop', async () => {
+  const f = fixture(); f.input('S'); await f.advance(300); f.input('Se');
+  await f.advance(900); f.input('Seoul'); await f.advance(999); assert.equal(f.calls.length, 0);
+  await f.advance(1000); assert.equal(f.calls[0].keyword, 'Seoul');
+  await f.advance(1100); f.input('Seoul S'); await f.advance(1900); f.input('Seoul Statio');
+  await f.advance(2000); assert.equal(f.calls[1].keyword, 'Seoul Statio');
+  assert.equal(f.calls[0].at, 1000); assert.equal(f.calls[1].at, 2000);
+  await f.advance(10000); assert.equal(f.calls.length, 2); f.unmount();
+});
 
 test('unfinished Korean delays each tick by one second and clearing cancels the deferred search', async () => {
-  const f = fixture(true); f.input('\u3131'); await f.advance(2000); assert.equal(f.calls.length, 0);
+  const f = fixture(); f.input('\u3131'); await f.advance(2000); assert.equal(f.calls.length, 0);
   await f.advance(2200); f.input('\uAC00'); await f.advance(2999); assert.equal(f.calls.length, 0);
   await f.advance(3000); assert.equal(f.calls[0].keyword, '\uAC00');
   f.input('\u3134'); f.input(''); await f.advance(8000); assert.equal(f.calls.length, 1);
@@ -79,7 +76,7 @@ test('unfinished Korean delays each tick by one second and clearing cancels the 
 
 test('changing text rejects stale results and leaving the screen cancels both pending and in-flight searches', async () => {
   let resolve;
-  const f = fixture(true, () => new Promise(done => { resolve = done; }));
+  const f = fixture(() => new Promise(done => { resolve = done; }));
   f.input('old'); await f.advance(1000); f.input('new');
   assert.equal(f.calls[0].signal.aborted, true);
   resolve([{ name: 'old result' }]); await new Promise(setImmediate);

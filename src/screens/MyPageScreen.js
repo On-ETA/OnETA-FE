@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Alert,
   Modal,
@@ -9,6 +9,7 @@ import {
   View,
 } from "react-native";
 
+import BellIcon from "../../assets/images/icon_bell_none.svg";
 import MailIcon from "../../assets/images/icon_mail.svg";
 import MessageIcon from "../../assets/images/icon_message.svg";
 import MypageIcon from "../../assets/images/icon_mypage.svg";
@@ -31,12 +32,10 @@ const defaultMyPageInfo = {
   nickname: "",
 };
 
-const ACCOUNT_ITEMS = [
+const MENU_ITEMS = [
   { key: "nickname", label: "닉네임 변경", Icon: PenIcon },
   { key: "password", label: "비밀번호 변경", Icon: LockIcon },
-];
-
-const SERVICE_ITEMS = [
+  { key: "notificationSettings", label: "알림 세부 설정", Icon: BellIcon },
   { key: "notice", label: "공지사항", Icon: MessageIcon },
   { key: "faq", label: "FAQ", Icon: NoteIcon },
   { key: "contact", label: "문의하기", Icon: MailIcon },
@@ -65,6 +64,7 @@ export function MyPageScreen({
   showHeader = true,
   notificationCount = 0,
   onOpenNotifications,
+  onOpenNotificationSettings,
   onOpenNotices,
   onOpenFaqs,
   onOpenContact,
@@ -212,6 +212,10 @@ export function MyPageScreen({
       onOpenPassword?.();
     }
 
+    if (menuKey === "notificationSettings") {
+      onOpenNotificationSettings?.();
+    }
+
     if (menuKey === "notice") {
       onOpenNotices?.();
     }
@@ -259,36 +263,14 @@ export function MyPageScreen({
               <Text style={styles.profileEmail}>{myPageInfo.email}</Text>
             </View>
 
-            {ACCOUNT_ITEMS.map((item, index) => (
+            {MENU_ITEMS.map((item, index) => (
               <Pressable
                 key={item.key}
                 onPress={() => handleMenuPress(item.key)}
                 style={[
                   styles.menuRow,
                   styles.accountRow,
-                  index !== ACCOUNT_ITEMS.length - 1 && styles.menuDivider,
-                ]}
-              >
-                <View style={styles.menuLeft}>
-                  <View style={styles.menuIconWrap}>
-                    <item.Icon height={24} width={24} />
-                  </View>
-                  <Text style={styles.menuText}>{item.label}</Text>
-                </View>
-                <RightIcon height={18} width={18} />
-              </Pressable>
-            ))}
-          </View>
-
-          <View style={[styles.card, styles.serviceCard]}>
-            {SERVICE_ITEMS.map((item, index) => (
-              <Pressable
-                key={item.key}
-                onPress={() => handleMenuPress(item.key)}
-                style={[
-                  styles.menuRow,
-                  styles.serviceRow,
-                  index !== SERVICE_ITEMS.length - 1 && styles.menuDivider,
+                  index !== MENU_ITEMS.length - 1 && styles.menuDivider,
                 ]}
               >
                 <View style={styles.menuLeft}>
@@ -510,10 +492,6 @@ const styles = StyleSheet.create({
     ...typography.body02M,
     color: colors.gray07,
   },
-  serviceCard: {
-    marginTop: 14,
-    paddingBottom: 0,
-  },
   menuRow: {
     minHeight: 64,
     flexDirection: "row",
@@ -600,7 +578,8 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(52, 56, 59, 0.32)",
   },
   modalCard: {
-    width: 328,
+    width: "100%",
+    maxWidth: 328,
     paddingTop: 24,
     paddingHorizontal: 24,
     paddingBottom: 16,
@@ -647,13 +626,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 12,
-  },
-  modalButton: {
-    width: 134,
-    height: 61,
-    borderRadius: 31,
-    alignItems: "center",
-    justifyContent: "center",
   },
   modalButtonText: {
     fontFamily: typography.body03M.fontFamily,
@@ -711,9 +683,6 @@ const styles = StyleSheet.create({
   withdrawButtonText: {
     color: colors.white,
   },
-  disabledButton: {
-    opacity: 0.6,
-  },
   modalError: {
     width: "100%",
     fontFamily: typography.caption02M.fontFamily,
@@ -724,15 +693,6 @@ const styles = StyleSheet.create({
     letterSpacing: -0.11,
     color: colors.point,
     textAlign: "center",
-  },
-  completeButton: {
-    paddingVertical: 8,
-    paddingHorizontal: 28,
-    borderRadius: 50,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 10,
-    backgroundColor: colors.gray04,
   },
   completeText: {
     color: colors.gray07,

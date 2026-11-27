@@ -5,7 +5,7 @@ import { colors, typography } from "../theme";
 
 export function PrimaryButton({ children, style, textStyle, ...props }) {
   return (
-    <Pressable style={[styles.button, style]} {...props}>
+    <Pressable accessibilityRole="button" style={[styles.button, style]} {...props}>
       <Text style={[styles.text, textStyle]}>{children}</Text>
     </Pressable>
   );

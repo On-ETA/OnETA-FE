@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Alert,
   Modal,
@@ -11,7 +11,6 @@ import {
 } from "react-native";
 import Svg, { Path } from "react-native-svg";
 
-import MemoIcon from "../../../../public/images/memo.svg";
 import PlusIcon from "../../../../public/images/plus.svg";
 import BellGreenIcon from "../../../../assets/images/bell_green.svg";
 import BellDarkGrayIcon from "../../../../assets/images/bell_dg.svg";
@@ -30,16 +29,9 @@ import {
 import { colors, typography } from "../../../theme";
 import { blurActiveElement } from "../../../utils/accessibility";
 import { FCM_NOTIFICATION_TYPES, subscribeNotifications } from "../../../notifications/events";
-import { homeCacheKeys, readHomeCache } from "../../../api/homeCache";
+import { homeCacheKeys, readHomeCache, subscribeHomeCache } from "../../../api/homeCache";
 import { DeletionProgressModal } from "../../../components/DeletionProgressModal";
 
-// TODO: API 연동 시 아래 더미 데이터를 교체하세요.
-// GET /home/custom-alarms
-// - garageAlarms: Array<{ id; direction; routeNumber; routeName; enabled }>
-// - scheduleAlarms: Array<{ id; routeName; arrivalTime; enabled }>
-// DELETE /home/custom-alarms
-// - body: { ids: string[] }
-// PATCH /home/custom-alarms/{alarmId}/enabled
 const initialGarageAlarms = [];
 
 const initialScheduleAlarms = [];
@@ -117,9 +109,13 @@ export function CustomAlarmScreen({
 }) {
   const [garageAlarms, setGarageAlarms] = useState(() => readHomeCache(homeCacheKeys.depotNotifications, initialGarageAlarms));
   const [scheduleAlarms, setScheduleAlarms] = useState(() => readHomeCache(homeCacheKeys.scheduleNotifications, initialScheduleAlarms));
-  const [isLoadingGarageAlarms, setIsLoadingGarageAlarms] = useState(false);
+  const [isLoadingGarageAlarms, setIsLoadingGarageAlarms] = useState(
+    () => !Array.isArray(readHomeCache(homeCacheKeys.depotNotifications)),
+  );
   const [garageAlarmError, setGarageAlarmError] = useState("");
-  const [isLoadingScheduleAlarms, setIsLoadingScheduleAlarms] = useState(false);
+  const [isLoadingScheduleAlarms, setIsLoadingScheduleAlarms] = useState(
+    () => !Array.isArray(readHomeCache(homeCacheKeys.scheduleNotifications)),
+  );
   const [scheduleAlarmError, setScheduleAlarmError] = useState("");
   const [isDeletingAlarms, setIsDeletingAlarms] = useState(false);
   const deletingAlarmsRef = useRef(false);
@@ -128,20 +124,41 @@ export function CustomAlarmScreen({
   const garageRequest = useRef(null);
   const scheduleRequest = useRef(null);
 
+  useEffect(() => {
+    const unsubscribeDepot = subscribeHomeCache?.(homeCacheKeys.depotNotifications, (alarms) => {
+      if (Array.isArray(alarms)) {
+        setGarageAlarms(alarms);
+        setGarageAlarmError("");
+        setIsLoadingGarageAlarms(false);
+      }
+    });
+    const unsubscribeSchedule = subscribeHomeCache?.(homeCacheKeys.scheduleNotifications, (alarms) => {
+      if (Array.isArray(alarms)) {
+        setScheduleAlarms(alarms);
+        setScheduleAlarmError("");
+        setIsLoadingScheduleAlarms(false);
+      }
+    });
+    return () => {
+      unsubscribeDepot?.();
+      unsubscribeSchedule?.();
+    };
+  }, []);
+
   useEffect(() => subscribeNotifications((message, { results = [] } = {}) => {
     if (message?.data?.type === FCM_NOTIFICATION_TYPES.schedule) {
       const result = results.find(item => item.key === homeCacheKeys.scheduleNotifications);
       if (!result) return;
       scheduleRequest.current?.abort();
       if (result.status === "fulfilled") setScheduleAlarms(result.value);
-      setScheduleAlarmError(result.status === "rejected" ? result.error?.message || "? ?? ??? ???? ?????." : "");
+      setScheduleAlarmError(result.status === "rejected" ? result.error?.message || "내 일정 알림을 불러오지 못했습니다." : "");
       setIsLoadingScheduleAlarms(false);
     } else if (message?.data?.type === FCM_NOTIFICATION_TYPES.depot) {
       const result = results.find(item => item.key === homeCacheKeys.depotNotifications);
       if (!result) return;
       garageRequest.current?.abort();
       if (result.status === "fulfilled") setGarageAlarms(result.value);
-      setGarageAlarmError(result.status === "rejected" ? result.error?.message || "??? ??? ???? ?????." : "");
+      setGarageAlarmError(result.status === "rejected" ? result.error?.message || "차고지 출발 알림을 불러오지 못했습니다." : "");
       setIsLoadingGarageAlarms(false);
     }
   }), []);
@@ -170,7 +187,7 @@ export function CustomAlarmScreen({
         if (isActive && !controller.signal.aborted) setGarageAlarms(alarms);
       } catch (error) {
         if (isActive && !controller.signal.aborted && error?.name !== "AbortError") {
-          setGarageAlarmError(error?.message ?? "??? ?? ??? ???? ?????.");
+          setGarageAlarmError(error?.message || "차고지 출발 알림을 불러오지 못했습니다.");
         }
       } finally {
         if (isActive && !controller.signal.aborted) setIsLoadingGarageAlarms(false);
@@ -194,7 +211,7 @@ export function CustomAlarmScreen({
         if (isActive && !controller.signal.aborted) setScheduleAlarms(alarms);
       } catch (error) {
         if (isActive && !controller.signal.aborted && error?.name !== "AbortError") {
-          setScheduleAlarmError(error?.message ?? "? ?? ??? ???? ?????.");
+          setScheduleAlarmError(error?.message || "내 일정 알림을 불러오지 못했습니다.");
         }
       } finally {
         if (isActive && !controller.signal.aborted) setIsLoadingScheduleAlarms(false);
@@ -346,6 +363,8 @@ export function CustomAlarmScreen({
       return;
     }
 
+    const previousGarageAlarms = garageAlarms;
+    const previousScheduleAlarms = scheduleAlarms;
     deletingAlarmsRef.current = true;
     setIsDeletingAlarms(true);
     setGarageAlarms((current) =>
@@ -370,13 +389,42 @@ export function CustomAlarmScreen({
           deleteScheduleAlarm(alarm, scheduleTargetIds[index]),
         ),
       );
-      if (
-        garageResults.some((result) => result.status === "rejected") ||
-        scheduleResults.some((result) => result.status === "rejected")
-      ) {
+      const failedGarageIds = new Set(
+        garageResults
+          .map((result, index) => (result.status === "rejected" ? getGarageAlarmUiId(garageTargets[index]) : null))
+          .filter(Boolean),
+      );
+      const failedScheduleIds = new Set(
+        scheduleResults
+          .map((result, index) => (result.status === "rejected" ? getScheduleAlarmUiId(scheduleTargets[index]) : null))
+          .filter(Boolean),
+      );
+      if (failedGarageIds.size > 0) {
+        setGarageAlarms((current) => {
+          const existingIds = new Set(current.map(getGarageAlarmUiId));
+          const restored = previousGarageAlarms.filter((alarm) => {
+            const uiId = getGarageAlarmUiId(alarm);
+            return failedGarageIds.has(uiId) && !existingIds.has(uiId);
+          });
+          return restored.length > 0 ? [...restored, ...current] : current;
+        });
+      }
+      if (failedScheduleIds.size > 0) {
+        setScheduleAlarms((current) => {
+          const existingIds = new Set(current.map(getScheduleAlarmUiId));
+          const restored = previousScheduleAlarms.filter((alarm) => {
+            const uiId = getScheduleAlarmUiId(alarm);
+            return failedScheduleIds.has(uiId) && !existingIds.has(uiId);
+          });
+          return restored.length > 0 ? [...restored, ...current] : current;
+        });
+      }
+      if (failedGarageIds.size > 0 || failedScheduleIds.size > 0) {
         Alert.alert("알림 삭제 실패", "일부 알림을 삭제하지 못했습니다.");
       }
     } catch (error) {
+      setGarageAlarms(previousGarageAlarms);
+      setScheduleAlarms(previousScheduleAlarms);
       Alert.alert(
         "알림 삭제 실패",
         error?.message ?? "알림 삭제에 실패했습니다.",
@@ -396,14 +444,13 @@ export function CustomAlarmScreen({
         style={styles.scroller}
       >
         <AlarmSectionHeader
+          editMode={editingSections.garage}
           onAddPress={onGarageDepartureAddPress}
           onEditPress={() => toggleEditSection("garage")}
           title="차고지 출발 알림"
         />
         {isLoadingGarageAlarms ? (
-          <EmptyAlarmBox />
-        ) : garageAlarmError ? (
-          <EmptyAlarmBox />
+          <GarageAlarmSkeletonList />
         ) : garageAlarms.length > 0 ? (
           <ScrollView
             contentContainerStyle={styles.garageList}
@@ -436,10 +483,11 @@ export function CustomAlarmScreen({
             })}
           </ScrollView>
         ) : (
-          <EmptyAlarmBox />
+          <EmptyAlarmBox text={garageAlarmError || undefined} />
         )}
 
         <AlarmSectionHeader
+          editMode={editingSections.schedule}
           onAddPress={onScheduleAlarmAddPress}
           onEditPress={() => toggleEditSection("schedule")}
           title="내 일정 알림"
@@ -452,9 +500,7 @@ export function CustomAlarmScreen({
           <Text style={[styles.tableHeaderText, styles.alarmColumn]}>알림</Text>
         </View>
         {isLoadingScheduleAlarms ? (
-          <EmptyAlarmBox />
-        ) : scheduleAlarmError ? (
-          <EmptyAlarmBox />
+          <ScheduleAlarmSkeletonList />
         ) : scheduleAlarms.length > 0 ? (
           <View style={styles.scheduleList}>
             {scheduleAlarms.map((alarm, index) => {
@@ -483,7 +529,7 @@ export function CustomAlarmScreen({
             })}
           </View>
         ) : (
-          <EmptyAlarmBox />
+          <EmptyAlarmBox text={scheduleAlarmError || undefined} />
         )}
       </ScrollView>
 
@@ -513,7 +559,7 @@ export function CustomAlarmScreen({
   );
 }
 
-function AlarmSectionHeader({ onAddPress, onEditPress, title }) {
+function AlarmSectionHeader({ editMode, onAddPress, onEditPress, title }) {
   return (
     <View style={styles.sectionHeader}>
       <Text style={styles.sectionTitle}>{title}</Text>
@@ -530,13 +576,18 @@ function AlarmSectionHeader({ onAddPress, onEditPress, title }) {
           </Pressable>
         ) : null}
         <Pressable
-          accessibilityLabel={`${title} 편집`}
+          accessibilityLabel={`${title} 삭제 모드`}
           accessibilityRole="button"
+          accessibilityState={{ selected: editMode }}
           hitSlop={8}
           onPress={onEditPress}
           style={styles.iconButton}
         >
-          <MemoIcon height={24} width={24} />
+          <TrashIcon
+            color={editMode ? colors.gray07 : colors.gray05}
+            height={24}
+            width={24}
+          />
         </Pressable>
       </View>
     </View>
@@ -546,7 +597,58 @@ function AlarmSectionHeader({ onAddPress, onEditPress, title }) {
 function EmptyAlarmBox({ text = "우측 더하기 버튼으로 알림을 추가해보세요" }) {
   return (
     <View style={styles.emptyAlarmBox}>
-      <Text style={styles.emptyAlarmText}>{text}</Text>
+      <Text accessibilityLiveRegion="polite" style={styles.emptyAlarmText}>{text}</Text>
+    </View>
+  );
+}
+
+function GarageAlarmSkeletonList() {
+  return (
+    <View
+      accessibilityLabel="차고지 출발 알림을 불러오는 중입니다."
+      accessibilityLiveRegion="polite"
+      style={[styles.garageList, styles.garageSkeletonList]}
+    >
+      {[0, 1].map((index) => (
+        <View key={index} style={[styles.garageCard, styles.skeletonCard]}>
+          <View style={styles.garageCardTop}>
+            <View style={[styles.skeletonLine, styles.garageSkeletonDirection]} />
+            <View style={styles.garageRouteRow}>
+              <View style={styles.skeletonBusIcon} />
+              <View style={[styles.skeletonLine, styles.garageSkeletonNumber]} />
+            </View>
+          </View>
+          <View style={[styles.garageAlarmButton, styles.skeletonGarageButton]}>
+            <View style={[styles.skeletonLine, styles.garageSkeletonButtonText]} />
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function ScheduleAlarmSkeletonList() {
+  return (
+    <View
+      accessibilityLabel="내 일정 알림을 불러오는 중입니다."
+      accessibilityLiveRegion="polite"
+      style={styles.scheduleList}
+    >
+      {[0, 1].map((index) => (
+        <View key={index} style={[styles.scheduleRow, styles.skeletonCard]}>
+          <View style={styles.scheduleMainArea}>
+            <View style={styles.scheduleSkeletonNameWrap}>
+              <View style={[styles.skeletonLine, styles.scheduleSkeletonName]} />
+            </View>
+            <View style={styles.scheduleSkeletonTimeWrap}>
+              <View style={[styles.skeletonLine, styles.scheduleSkeletonTime]} />
+            </View>
+          </View>
+          <View style={styles.switchButton}>
+            <View style={styles.skeletonSwitch} />
+          </View>
+        </View>
+      ))}
     </View>
   );
 }
@@ -772,6 +874,59 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     paddingBottom: 28,
     gap: 8,
+  },
+  garageSkeletonList: {
+    flexDirection: "row",
+  },
+  skeletonCard: {
+    borderColor: colors.gray03,
+  },
+  skeletonLine: {
+    borderRadius: 4,
+    backgroundColor: colors.gray03,
+  },
+  skeletonBusIcon: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: colors.gray03,
+  },
+  garageSkeletonDirection: {
+    width: 72,
+    height: 12,
+  },
+  garageSkeletonNumber: {
+    width: 58,
+    height: 18,
+    marginLeft: 6,
+  },
+  skeletonGarageButton: {
+    backgroundColor: colors.gray02,
+  },
+  garageSkeletonButtonText: {
+    width: 68,
+    height: 14,
+  },
+  scheduleSkeletonNameWrap: {
+    flex: 1,
+  },
+  scheduleSkeletonName: {
+    width: "62%",
+    height: 16,
+  },
+  scheduleSkeletonTimeWrap: {
+    width: 96,
+    alignItems: "center",
+  },
+  scheduleSkeletonTime: {
+    width: 48,
+    height: 16,
+  },
+  skeletonSwitch: {
+    width: 44,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: colors.gray03,
   },
   emptyAlarmBox: {
     height: 88,

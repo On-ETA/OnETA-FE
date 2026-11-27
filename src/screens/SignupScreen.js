@@ -207,6 +207,10 @@ export function SignupScreen({ onBackPress, onNextPress }) {
   };
 
   const handleSendEmailCode = async () => {
+    if (isSendingEmail || isVerifyingEmail) {
+      return;
+    }
+
     setSignupErrorMessage("");
 
     if (!trimmedEmail) {
@@ -266,6 +270,10 @@ export function SignupScreen({ onBackPress, onNextPress }) {
   };
 
   const handleVerifyEmailCode = async () => {
+    if (isVerifyingEmail || isSendingEmail) {
+      return;
+    }
+
     setSignupErrorMessage("");
 
     if (!trimmedEmail || !trimmedVerificationCode) {
@@ -351,6 +359,10 @@ export function SignupScreen({ onBackPress, onNextPress }) {
   };
 
   const handleNextPress = async () => {
+    if (isSubmitting) {
+      return;
+    }
+
     setSignupErrorMessage("");
 
     /*
@@ -439,7 +451,6 @@ export function SignupScreen({ onBackPress, onNextPress }) {
       onNextPress?.({
         tempId,
         email: trimmedEmail,
-        password,
       });
     } catch (error) {
       setSignupErrorMessage(
@@ -484,11 +495,7 @@ export function SignupScreen({ onBackPress, onNextPress }) {
       />
 
       <KeyboardAvoidingView
-        behavior={
-          Platform.OS === "ios"
-            ? "padding"
-            : "height"
-        }
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
         style={styles.keyboardContainer}
       >
         <ScrollView
@@ -852,6 +859,7 @@ const styles = StyleSheet.create({
 
   stretchInput: {
     display: "flex",
+    width: "100%",
     height: 54,
     padding: 16,
     alignItems: "center",
@@ -944,6 +952,8 @@ const styles = StyleSheet.create({
   },
 
   passwordInputWrap: {
+    width: "100%",
+    alignSelf: "stretch",
     justifyContent: "center",
   },
 

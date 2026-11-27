@@ -28,8 +28,8 @@
   }
 */
 import { getAccessToken } from "../auth/tokens";
-import { requestJson } from "../client";
 import { normalizeNotice } from "./notice";
+import { requestMyPageApiJson } from "./request";
 
 function buildNoticeDetailEndpoint(id) {
   return `/api/mypage/notices/${encodeURIComponent(id)}`;
@@ -55,7 +55,7 @@ export async function getNoticeById({
     throw new Error("공지사항 id가 필요합니다.");
   }
 
-  const response = await requestJson({
+  const response = await requestMyPageApiJson({
     path: buildNoticeDetailEndpoint(id),
     method: "GET",
     accessToken,

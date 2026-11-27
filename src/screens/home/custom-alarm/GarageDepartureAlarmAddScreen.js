@@ -19,43 +19,13 @@ import {
   getBusRouteDirections,
   searchBusRoutes,
 } from "../../../api/busRoutes";
-import { createDepotNotification } from "../../../api/notifications/depot";
+import {
+  createDepotNotification,
+  replaceDepotNotification,
+} from "../../../api/notifications/depot";
 import { colors, typography } from "../../../theme";
 
-function createDirection({ id, title, departurePoint }) {
-  return {
-    id,
-    title,
-    description: `${departurePoint} 정류장에서 출고 시 1회 알림`,
-  };
-}
 
-function normalizeGarageBusResult(route) {
-  const routeId = route.routeId;
-  const routeName = route.routeName || route.routeNm || "";
-  const startPoint = route.startPoint || "기점";
-  const endPoint = route.endPoint || "종점";
-
-  return {
-    id: routeId,
-    routeId,
-    name: `${routeName}번`,
-    interval: route.term ? `${route.term}분` : "정보 없음",
-    route: `${startPoint} - ${endPoint}`,
-    directions: [
-      createDirection({
-        id: `${routeId}-to-end`,
-        title: `${endPoint} 방면`,
-        departurePoint: startPoint,
-      }),
-      createDirection({
-        id: `${routeId}-to-start`,
-        title: `${startPoint} 방면`,
-        departurePoint: endPoint,
-      }),
-    ],
-  };
-}
 
 function formatBusInterval(interval) {
   if (interval === undefined || interval === null || interval === "") {
@@ -106,7 +76,16 @@ function getDirectionName(bus, direction) {
   return direction?.name || direction?.directionName || titleName;
 }
 
-export function GarageDepartureAlarmAddScreen({ onBackPress }) {
+export function GarageDepartureAlarmAddScreen({
+  editingAlarm = null,
+  onBackPress,
+  onSaveComplete,
+}) {
+  const editingUserBusId = editingAlarm?.userBusId ?? editingAlarm?.id ?? null;
+  const isEditingBus =
+    editingUserBusId !== undefined &&
+    editingUserBusId !== null &&
+    editingUserBusId !== "";
   const [selectedBus, setSelectedBus] = useState(null);
   const [selectedDirectionId, setSelectedDirectionId] = useState(null);
   const [searchText, setSearchText] = useState("");
@@ -192,8 +171,10 @@ export function GarageDepartureAlarmAddScreen({ onBackPress }) {
 
     if (!routeId || !busNumber || !direction || !directionName) {
       Alert.alert(
-        "알림 등록 실패",
-        "버스 알림 등록에 필요한 정보를 확인하지 못했습니다.",
+        isEditingBus ? "버스 변경 실패" : "알림 등록 실패",
+        isEditingBus
+          ? "버스 변경에 필요한 정보를 확인하지 못했습니다."
+          : "버스 알림 등록에 필요한 정보를 확인하지 못했습니다.",
       );
       return;
     }
@@ -201,20 +182,30 @@ export function GarageDepartureAlarmAddScreen({ onBackPress }) {
     setIsSubmittingAlarm(true);
 
     try {
-      await createDepotNotification({
-        payload: {
-          routeId,
-          busNumber,
-          direction,
-          directionName,
-        },
-      });
+      const payload = {
+        routeId,
+        busNumber,
+        direction,
+        directionName,
+      };
+      if (isEditingBus) {
+        await replaceDepotNotification({
+          userBusId: editingUserBusId,
+          previousAlarm: editingAlarm,
+          payload,
+        });
+      } else {
+        await createDepotNotification({ payload });
+      }
 
-      onBackPress?.();
+      (onSaveComplete ?? onBackPress)?.();
     } catch (error) {
       Alert.alert(
-        "알림 등록 실패",
-        error?.message ?? "차고지 출발 알림 등록에 실패했습니다.",
+        isEditingBus ? "버스 변경 실패" : "알림 등록 실패",
+        error?.message ??
+          (isEditingBus
+            ? "차고지 출발 알림 버스 변경에 실패했습니다."
+            : "차고지 출발 알림 등록에 실패했습니다."),
       );
     } finally {
       setIsSubmittingAlarm(false);
@@ -258,7 +249,7 @@ export function GarageDepartureAlarmAddScreen({ onBackPress }) {
       <Header
         headerStyle={styles.header}
         onBackPress={handleBackPress}
-        title="알림 추가"
+        title={isEditingBus ? "버스 변경" : "알림 추가"}
         titleStyle={styles.headerTitle}
         type="back"
       />
@@ -266,6 +257,7 @@ export function GarageDepartureAlarmAddScreen({ onBackPress }) {
       {isDirectionStep ? (
         <BusDirectionStep
           bus={selectedBus}
+          isEditing={isEditingBus}
           isSubmitting={isSubmittingAlarm}
           onChangeBus={() => {
             setSelectedBus(null);
@@ -277,7 +269,9 @@ export function GarageDepartureAlarmAddScreen({ onBackPress }) {
         />
       ) : (
         <View style={styles.content}>
-          <Text style={styles.heading}>알림 받을 버스를 검색해주세요</Text>
+          <Text style={styles.heading}>
+            {isEditingBus ? "변경할 버스를 검색해주세요" : "알림 받을 버스를 검색해주세요"}
+          </Text>
 
           <View style={styles.searchBox}>
             <SearchIcon />
@@ -350,6 +344,7 @@ export function GarageDepartureAlarmAddScreen({ onBackPress }) {
 
 function BusDirectionStep({
   bus,
+  isEditing = false,
   isSubmitting,
   onChangeBus,
   onDirectionPress,
@@ -430,7 +425,9 @@ function BusDirectionStep({
               canSubmit && styles.alarmButtonTextActive,
             ]}
           >
-            {isSubmitting ? "등록 중" : "알림 설정"}
+            {isSubmitting
+              ? (isEditing ? "변경 중" : "등록 중")
+              : (isEditing ? "버스 변경" : "알림 설정")}
           </Text>
         </Pressable>
       </View>
@@ -483,8 +480,8 @@ const styles = StyleSheet.create({
   },
   searchBox: {
     display: "flex",
-    width: 328,
-    maxWidth: "100%",
+    width: "100%",
+    alignSelf: "stretch",
     height: 48,
     marginTop: 20,
     paddingHorizontal: 12,
@@ -526,8 +523,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   resultList: {
-    width: 328,
-    maxWidth: "100%",
+    width: "100%",
+    alignSelf: "stretch",
     marginTop: 8,
     paddingBottom: 32,
   },
@@ -538,8 +535,8 @@ const styles = StyleSheet.create({
   },
   resultItem: {
     display: "flex",
-    width: 328,
-    maxWidth: "100%",
+    width: "100%",
+    alignSelf: "stretch",
     height: 72,
     paddingVertical: 16,
     flexDirection: "column",
@@ -584,15 +581,6 @@ const styles = StyleSheet.create({
     lineHeight: 16.8,
     letterSpacing: -0.12,
     color: colors.gray07,
-  },
-  resultStatus: {
-    minHeight: 96,
-    marginTop: 24,
-    justifyContent: "center",
-  },
-  resultStatusText: {
-    ...typography.body03M,
-    color: colors.gray06,
   },
   directionStep: {
     flex: 1,

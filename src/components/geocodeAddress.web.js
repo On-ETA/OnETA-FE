@@ -1,9 +1,10 @@
 import { preloadNaverMap } from "./NaverMapView";
-import { parseRoadAddress, roadAddressResult, throwIfGeocodingAborted } from "../utils/roadAddress";
+import { geocodedAddressResult, parseKoreanAddress, throwIfGeocodingAborted } from "../utils/roadAddress";
 
-export async function geocodeRoadAddress({ keyword, signal } = {}) {
+export async function geocodeAddress({ keyword, signal } = {}) {
   throwIfGeocodingAborted(signal);
-  if (!parseRoadAddress(keyword)) return [];
+  const parsed = parseKoreanAddress(keyword);
+  if (!parsed) return [];
   await preloadNaverMap();
   throwIfGeocodingAborted(signal);
   const service = globalThis.naver?.maps?.Service;
@@ -26,12 +27,14 @@ export async function geocodeRoadAddress({ keyword, signal } = {}) {
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) { abort(); return; }
     try {
-      service.geocode({ query: keyword.trim() }, (status, response) => {
+      service.geocode({ query: parsed.line }, (status, response) => {
         if (status !== service.Status.OK) {
           finish(new Error("주소 좌표 조회에 실패했습니다."));
           return;
         }
-        const results = (response?.v2?.addresses ?? []).map(roadAddressResult).filter(Boolean);
+        const results = (response?.v2?.addresses ?? [])
+          .map(address => geocodedAddressResult(parsed, address))
+          .filter(Boolean);
         finish(null, results);
       });
     } catch (error) { finish(error); }

@@ -3,19 +3,19 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions,
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
-import RoutePreview from "./온보딩_1.svg";
-import DeparturePreview from "./온보딩_2.svg";
-import SchedulePreview from "./온보딩_3.svg";
+import RoutePreview from "./first-last-preview.svg";
+import DeparturePreview from "./depot-departure-preview.svg";
+import SchedulePreview from "./schedule-preview.svg";
 import { ScreenTransition } from "../../components/ScreenTransition";
 import { useAndroidBackPress } from "../../hooks/useAndroidBackPress";
 import { colors, layout } from "../../theme";
 
 const pages = [
   {
-    title: "첫차 막차 걱정 마세요",
-    description: "첫차부터 막차까지, 필요한 시간에\n경로 맞춤 알림을 받아요",
-    previewLabel: "첫막차 알림 미리보기. 남은 시간, 출발 예정 시간과 승하차 정류장을 확인하고 출발 전에 알림을 받아요.",
-    Preview: RoutePreview,
+    title: "늦을까 시계 확인은 그만",
+    description: "반복되는 나만의 일정을 등록하면\n출발 적정 시간에 알림을 받아요",
+    previewLabel: "내 일정 알림 미리보기. 반복되는 등교와 알바 일정을 등록하고 도착 예정 시간에 맞춰 출발 알림을 설정해요.",
+    Preview: SchedulePreview,
   },
   {
     title: "버스 출발 시 알려드려요",
@@ -24,11 +24,10 @@ const pages = [
     Preview: DeparturePreview,
   },
   {
-    title: "늦을까 시계 확인은 그만",
-    description: "반복되는 나만의 일정을 등록하면\n출발 적정 시간에 알림을 받아요",
-    previewLabel: "내 일정 알림 미리보기. 반복되는 등교와 알바 일정을 등록하고 도착 예정 시간에 맞춰 출발 알림을 설정해요.",
-    Preview: SchedulePreview,
-    buttonLabel: "온에타 시작하기",
+    title: "첫차 막차 걱정 마세요",
+    description: "첫차부터 막차까지, 필요한 시간에\n경로 맞춤 알림을 받아요",
+    previewLabel: "첫막차 알림 미리보기. 남은 시간, 출발 예정 시간과 승하차 정류장을 확인하고 출발 전에 알림을 받아요.",
+    Preview: RoutePreview,
   },
 ];
 
@@ -72,7 +71,7 @@ export function OnboardingIntroScreen({ step = 0, onNextPress, onBackPress }) {
               onPress={onNextPress}
               style={({ pressed }) => [styles.nextButton, pressed && styles.pressed]}
             >
-              <Text style={styles.nextText}>{page.buttonLabel ?? "다음"}</Text>
+              <Text style={styles.nextText}>{step === pages.length - 1 ? "온에타 시작하기" : "다음"}</Text>
             </Pressable>
           </View>
         </ScreenTransition>

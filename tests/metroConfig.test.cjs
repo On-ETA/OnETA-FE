@@ -45,7 +45,7 @@ test("Metro blocks local signing credentials, environment files and development-
   for (const file of [
     "credentials.json", "credentials/android/keystore.jks", ".env", ".env.production",
     "assets/release.keystore", "assets/signing.p12", "assets/AuthKey.p8",
-    "tests/fixture.json", "src/api/test/fcm.js", "docs/notes.md", ".aws/credentials", ".idea/workspace.xml",
+    "tests/fixture.json", "src/api/test/fcm.js", "docs/notes.md", ".tools/example/index.js", ".aws/credentials", ".idea/workspace.xml",
   ]) {
     assert.ok(excluded(file), file);
     assert.ok(excluded(file, "\\"), file);
