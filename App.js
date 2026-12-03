@@ -1,7 +1,7 @@
 import React from "react";
 import { NavigationContainer, useIsFocused } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
-import { BackHandler, Platform } from "react-native";
+import { ActivityIndicator, BackHandler, Button, Platform, Text } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
@@ -33,7 +33,7 @@ import { routes } from "./src/navigation/routes";
 import { consumeAuthReturnRoute } from "./src/navigation/authReturn";
 import { DeleteAccountScreen } from "./src/screens/DeleteAccountScreen";
 import { DepotNotificationDetailScreen } from "./src/screens/home/custom-alarm/CustomAlarmEditScreen";
-import { FirstLastRouteDetailScreen } from "./src/screens/home/first-last/FirstLastRouteDetailScreen";
+import { getArrivalNotificationById } from "./src/api/notifications/arrival";
 import {
   clearAuthTokens,
   extractAuthTokens,
@@ -501,19 +501,73 @@ function NotificationDetailRoute({ navigation, route }) {
 
   const { kind, notificationId } = route.params ?? {};
   const onBackPress = () => goBackOrReset(navigation, routes.home);
-  return (
-    <AppScreen>
-      {kind === "depot" ? (
+  if (kind === "depot") {
+    return (
+      <AppScreen>
         <DepotNotificationDetailScreen notificationId={notificationId} onBackPress={onBackPress} />
-      ) : (
-        <FirstLastRouteDetailScreen
-          notificationId={notificationId}
-          notificationKind={kind}
-          onBackPress={onBackPress}
-          onLoginRequired={() => resetTo(navigation, routes.login)}
-        />
-      )}
-    </AppScreen>
+      </AppScreen>
+    );
+  }
+
+  return (
+    <RouteNotificationEdit
+      key={`${kind}:${notificationId}`}
+      kind={kind}
+      notificationId={notificationId}
+      onClose={onBackPress}
+      navigation={navigation}
+    />
+  );
+}
+
+function RouteNotificationEdit({ kind, notificationId, onClose, navigation }) {
+  const isFocused = useIsFocused();
+  const [notification, setNotification] = React.useState(null);
+  const [error, setError] = React.useState("");
+  const [attempt, setAttempt] = React.useState(0);
+
+  React.useEffect(() => {
+    const controller = new AbortController();
+    getArrivalNotificationById({ id: notificationId, signal: controller.signal })
+      .then((result) => {
+        if (!controller.signal.aborted) {
+          setNotification({ ...result, notificationId: result.notificationId ?? notificationId });
+        }
+      })
+      .catch((failure) => {
+        if (!controller.signal.aborted) {
+          setError(failure?.message || "\uacbd\ub85c \uc54c\ub9bc\uc744 \ubd88\ub7ec\uc624\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4.");
+        }
+      });
+    return () => controller.abort();
+  }, [attempt, notificationId]);
+
+  if (!notification) {
+    return (
+      <AppScreen>
+        {error ? (
+          <>
+            <Text accessibilityRole="alert">{error}</Text>
+            <Button title="다시 시도" onPress={() => {
+              setError("");
+              setAttempt((value) => value + 1);
+            }} />
+          </>
+        ) : <ActivityIndicator accessibilityLabel="경로 알림 불러오는 중" />}
+        <Button title="뒤로" onPress={onClose} />
+      </AppScreen>
+    );
+  }
+
+  return (
+    <HomeScreen
+      isFocused={isFocused}
+      backHandlingEnabled={isFocused}
+      initialHomeTab={kind === "transit" ? "firstLast" : "customAlarm"}
+      initialRouteEdit={{ kind, notification }}
+      onCloseRouteEdit={onClose}
+      {...createHomeScreenNavigationProps(navigation)}
+    />
   );
 }
 

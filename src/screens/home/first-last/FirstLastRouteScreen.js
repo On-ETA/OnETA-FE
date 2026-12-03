@@ -42,7 +42,6 @@ export function FirstLastRouteScreen({
   activeScheduleType = FIRST_TRANSIT,
   onScheduleTypeChange,
   onReminderOffsetsChange,
-  onRouteDetailPress,
   onRouteDeletePress,
   onRouteSetupPress,
   onNightOnlyRouteSelect,
@@ -257,11 +256,11 @@ export function FirstLastRouteScreen({
 
         <Pressable
           accessibilityRole="button"
-          onPress={hasConfiguredRoute ? onRouteDetailPress : onRouteSetupPress}
+          onPress={onRouteSetupPress}
           style={styles.routeAction}
         >
           <Text style={styles.routeActionText}>
-            {hasConfiguredRoute ? "경로 자세히 보기" : "경로 설정하기"}
+            {hasConfiguredRoute ? "경로 편집" : "경로 설정하기"}
           </Text>
           <ArrowRightIcon height={25} style={styles.routeActionIcon} width={25} />
         </Pressable>
