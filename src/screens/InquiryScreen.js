@@ -13,7 +13,9 @@ import {
 
 import { sendInquiry } from "../api/mypage/inquiry";
 import { AppScreen, Header, PrimaryButton } from "../components";
-import { colors, typography } from "../theme";
+import { colors, formInputTypography, singleLineInputStyle, typography } from "../theme";
+
+const maxMessageHeight = 466;
 
 export function InquiryScreen({ onBackPress }) {
   const [title, setTitle] = useState("");
@@ -21,6 +23,7 @@ export function InquiryScreen({ onBackPress }) {
   const [errorMessage, setErrorMessage] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccessModalVisible, setIsSuccessModalVisible] = useState(false);
+  const [messageHeight, setMessageHeight] = useState(maxMessageHeight);
 
   const handleSuccessModalClose = () => {
     setIsSuccessModalVisible(false);
@@ -80,6 +83,10 @@ export function InquiryScreen({ onBackPress }) {
           <ScrollView
             contentContainerStyle={styles.content}
             keyboardShouldPersistTaps="handled"
+            onLayout={({ nativeEvent: { layout } }) => {
+              // Leave room to scroll around the multiline field when the keyboard is up.
+              setMessageHeight(Math.min(maxMessageHeight, Math.max(96, layout.height - 32)));
+            }}
           >
             <TextInput
               onChangeText={(value) => {
@@ -90,6 +97,7 @@ export function InquiryScreen({ onBackPress }) {
               placeholderTextColor={colors.gray06}
               style={styles.titleInput}
               textAlign="left"
+              underlineColorAndroid="transparent"
               value={title}
             />
 
@@ -101,9 +109,9 @@ export function InquiryScreen({ onBackPress }) {
               }}
               placeholder="문의 내용을 작성해주세요"
               placeholderTextColor={colors.gray06}
-              style={styles.contentInput}
+              style={[styles.contentInput, { height: messageHeight }]}
               textAlign="left"
-              textAlignVertical="top"
+              underlineColorAndroid="transparent"
               value={content}
             />
 
@@ -203,34 +211,30 @@ const styles = StyleSheet.create({
   },
 
   titleInput: {
-    display: "flex",
     height: 54,
-    padding: 16,
-    alignItems: "center",
-    gap: 10,
+    paddingHorizontal: 16,
     alignSelf: "stretch",
     borderWidth: 1,
     borderColor: colors.gray03,
     borderRadius: 8,
     backgroundColor: colors.gray02,
     color: colors.black,
-    ...typography.body01Sb,
+    ...formInputTypography,
+    ...singleLineInputStyle,
   },
 
   contentInput: {
-    display: "flex",
-    height: 466,
     marginTop: 20,
     padding: 16,
-    alignItems: "flex-start",
-    gap: 10,
     alignSelf: "stretch",
     borderWidth: 1,
     borderColor: colors.gray03,
     borderRadius: 8,
     backgroundColor: colors.gray02,
     color: colors.black,
-    ...typography.body01Sb,
+    ...formInputTypography,
+    includeFontPadding: true,
+    textAlignVertical: "top",
   },
 
   errorText: {

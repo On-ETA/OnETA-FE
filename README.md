@@ -2,38 +2,50 @@
 
 ## 실행 방법
 
-평소에는 아래 명령어로 실행합니다.
+프로젝트는 `package-lock.json`과 npm을 사용합니다. Windows에서는 아래 명령으로 설치하고 실행합니다.
 
-```bash
-pnpm dev
+```powershell
+npm.cmd ci
+npm.cmd run dev
 ```
 
-`pnpm`이 설치되어 있지 않다면 먼저 `npm install -g pnpm@10`을 실행합니다.
-Windows PowerShell에서 스크립트 실행 정책 오류가 발생하면 설치에는
-`npm.cmd install -g pnpm@10`, 실행에는 `pnpm.cmd dev`를 사용합니다.
+웹 브라우저에서 실행하려면 `npm.cmd run web`을 사용합니다.
 
-웹 브라우저로 바로 실행하려면 `pnpm dev --web`을 사용합니다.
+Expo 캐시를 지우고 다시 실행하려면 `npx.cmd expo start --clear`를 사용합니다.
 
-pnpm.cmd dev로 실행
+Android 네이티브 설정은 `android/`에서 관리하고, iOS는 Expo 설정과 플러그인으로 빌드할 때 생성합니다.
 
-안드로이드로 바로 실행하려면 아래 명령어를 사용합니다.
+## Android Gradle 동기화
 
-```bash
-npm run android
+SDK 58의 Gradle 9.4.1은 JDK 17로 실행합니다. VS Code에서는 작업 영역의
+`java.import.gradle.java.home`에 로컬 JDK 17 설치 경로를 지정합니다.
+Android Studio에서는 `android` 폴더를 열고 Gradle 설정에서 Gradle JDK로
+JDK 17을 선택합니다. 터미널에서도 `JAVA_HOME`에 JDK 17 설치 경로를 지정합니다.
+
+```powershell
+cd android
+.\gradlew.bat --version
+.\gradlew.bat help
 ```
 
-Expo 캐시가 꼬였거나 이전 에러가 계속 보이면 캐시를 비우고 다시 실행합니다.
+## Expo SDK 58에서 모바일 앱 실행
 
-```bash
-npx expo start --clear
+Node.js 24.12 이상인 Node 24 LTS 또는 Node 26 LTS를 사용합니다.
+Expo Go에서는 `npx.cmd expo start --go`로 앱의 기본 화면을 확인할 수 있습니다.
+Firebase 푸시 알림, 네이버 지도, 네이티브 Google 로그인은 새 ON-ETA 개발 빌드에서 사용할 수 있습니다.
+
+```powershell
+npx.cmd eas-cli build --platform ios --profile development
+npx.cmd expo start --dev-client
 ```
 
-## 설치 주의사항
+Android 에뮬레이터나 연결된 Android 기기에는 `npm.cmd run android`로 개발 빌드를 설치할 수 있습니다.
 
-이 프로젝트는 `package-lock.json`을 사용하는 npm 기준 프로젝트입니다.
+## App Store Connect 업로드용 iOS 패키지
 
-의존성을 설치할 때는 `pnpm install` 대신 아래 명령어를 사용합니다.
+Apple Developer 팀의 배포 서명으로 App Store Connect용 `.ipa`를 생성합니다.
+Windows에서도 EAS 클라우드 빌드를 요청할 수 있습니다.
 
-```bash
-npm install
+```powershell
+npm.cmd run build:ios:prod
 ```

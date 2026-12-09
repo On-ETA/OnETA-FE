@@ -42,8 +42,8 @@ function routeFixture(token = 'access', routeName = 'MyPageRoute', params = {}) 
     AppScreen: 'AppScreen',
     MyPageScreen: 'MyPageScreen', HomeScreen: 'HomeScreen', CustomAlarmScreen: 'CustomAlarmScreen',
     InquiryScreen: 'InquiryScreen', NoticesScreen: 'NoticesScreen', NoticeDetailScreen: 'NoticeDetailScreen',
-    NotificationsScreen: 'NotificationsScreen', NotificationSettingsScreen: 'NotificationSettingsScreen', AccountInfoScreen: 'AccountInfoScreen', ChangePasswordScreen: 'ChangePasswordScreen',
-    routes: { home: 'Home', login: 'Login', accountInfo: 'AccountInfo', notifications: 'Notifications', notificationSettings: 'NotificationSettings' },
+    NotificationSettingsScreen: 'NotificationSettingsScreen', AccountInfoScreen: 'AccountInfoScreen', ChangePasswordScreen: 'ChangePasswordScreen',
+    routes: { home: 'Home', login: 'Login', accountInfo: 'AccountInfo', notificationSettings: 'NotificationSettings' },
     getAccessToken: () => token, subscribeAuthRequired: () => () => {}, blurActiveElement() {},
     subscribeNotifications: () => () => {},
     FCM_NOTIFICATION_TYPES: { transit: 'firstandlast' },
@@ -62,9 +62,8 @@ test('my page renders directly on the first frame and does not preload home data
   assert.equal(f.preloads(), 0);
   tree.props.onBackPress();
   tree.props.onProfilePress();
-  tree.props.onOpenNotifications();
   tree.props.onOpenNotificationSettings();
-  assert.deepEqual(f.calls, ['back', 'AccountInfo', 'Notifications', 'NotificationSettings']);
+  assert.deepEqual(f.calls, ['back', 'AccountInfo', 'NotificationSettings']);
 });
 
 test('my page does not render without a session and redirects to login', async () => {
@@ -76,7 +75,7 @@ test('my page does not render without a session and redirects to login', async (
 });
 
 const protectedRoutes = ['HomeRoute', 'CustomAlarmRoute', 'MyPageRoute', 'InquiryRoute', 'NoticesRoute',
-  'NoticeDetailRoute', 'NotificationsRoute', 'NotificationSettingsRoute', 'AccountInfoRoute', 'ChangePasswordRoute'];
+  'NoticeDetailRoute', 'NotificationSettingsRoute', 'AccountInfoRoute', 'ChangePasswordRoute'];
 
 test('every protected page renders on the first frame with an existing session; only home preloads', async () => {
   for (const routeName of protectedRoutes) {

@@ -2,7 +2,7 @@
   "expo": {
     "name": "oneta",
     "slug": "oneta",
-    "owner": "auddls",
+    "owner": "airulus",
     "scheme": "oneta",
     "icon": "./assets/images/pabicon.png",
     "version": "1.0.0",
@@ -18,7 +18,6 @@
     },
     "android": {
       "package": "com.oneta.app",
-      "edgeToEdgeEnabled": true,
       "permissions": [
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.ACCESS_COARSE_LOCATION",
@@ -34,6 +33,14 @@
       "bundleIdentifier": "com.oneta.app",
       "googleServicesFile": "./GoogleService-Info.plist",
       "supportsTablet": false,
+      "privacyManifests": {
+        "NSPrivacyAccessedAPITypes": [
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+            "NSPrivacyAccessedAPITypeReasons": ["CA92.1"]
+          }
+        ]
+      },
       "infoPlist": {
         "CFBundleDevelopmentRegion": "ko",
         "CFBundleLocalizations": [
@@ -79,7 +86,7 @@
     ],
     "extra": {
       "eas": {
-        "projectId": "399a354e-2cfc-4131-b491-b83a094c4fa3"
+        "projectId": "7248a197-0699-4d0f-993b-c8a50cd0bbce"
       }
     }
   }

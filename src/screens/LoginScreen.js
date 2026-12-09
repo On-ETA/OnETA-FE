@@ -88,7 +88,6 @@ export function LoginScreen({
     },
     input: {
       height: controlHeight,
-      paddingVertical: Math.round(Math.max(10, 16 * layoutScale)),
     },
     form: {
       gap: Math.round(Math.max(4, 8 * verticalScale)),
@@ -176,8 +175,10 @@ export function LoginScreen({
     try {
       await rememberAuthReturnRoute(authReturnRoute);
       await startGoogleAuth();
-    } catch {
-      Alert.alert("구글 로그인", "구글 로그인을 시작하지 못했습니다. 다시 시도해 주세요.");
+    } catch (error) {
+      Alert.alert("구글 로그인", error?.code === "EXPO_GO_UNSUPPORTED"
+        ? error.message
+        : "구글 로그인을 시작하지 못했습니다. 다시 시도해 주세요.");
     } finally {
       setIsGoogleLoading(false);
     }
@@ -186,6 +187,7 @@ export function LoginScreen({
   return (
     <AppScreen>
       <ScrollView
+        automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
         contentContainerStyle={[
           styles.scrollContent,
           responsiveLayout.scrollContent,

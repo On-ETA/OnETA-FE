@@ -23,7 +23,7 @@ import {
   createDepotNotification,
   replaceDepotNotification,
 } from "../../../api/notifications/depot";
-import { colors, typography } from "../../../theme";
+import { colors, singleLineInputStyle, typography } from "../../../theme";
 
 
 
@@ -495,6 +495,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.white,
   },
   searchInput: {
+    ...singleLineInputStyle,
     flex: 1,
     height: "100%",
     minWidth: 0,
@@ -503,7 +504,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontStyle: "normal",
     fontWeight: "500",
-    lineHeight: 22.4,
     letterSpacing: -0.16,
     textAlign: "left",
     color: colors.gray09,

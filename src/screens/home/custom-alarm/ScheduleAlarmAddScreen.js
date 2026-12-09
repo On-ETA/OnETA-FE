@@ -50,7 +50,7 @@ import {
 import { RouteTimeline } from "../../../components/RouteTimeline";
 import { reverseGeocode, watchCurrentCoordinate } from "../../../components/reverseGeocode";
 import { AddressManagementScreen } from "../../AddressManagementScreen";
-import { colors, layout, typography } from "../../../theme";
+import { colors, layout, singleLineInputStyle, typography } from "../../../theme";
 import { blurActiveElement } from "../../../utils/accessibility";
 import { normalizeTimelineSegments } from "../../../utils/routeSegments";
 import { getRouteSetupPlaces } from "../../../utils/routeSetupPlaces";
@@ -799,101 +799,108 @@ export function ScheduleAlarmAddScreen({
         type="back"
       />
 
-      <View style={styles.content}>
-        <Text style={styles.heading}>
-          매일 이용하는 경로를
-          등록해주세요
-        </Text>
-
-        <Text style={styles.label}>
-          경로 이름을 입력해주세요
-          (선택)
-        </Text>
-
-        <TextInput
-          onChangeText={
-            setRouteName
-          }
-          placeholder="경로 01"
-          placeholderTextColor={
-            colors.gray06
-          }
-          style={
-            styles.textInput
-          }
-          value={routeName}
-        />
-
-        <Text
-          style={[
-            styles.label,
-            styles.timeLabel,
-          ]}
-        >
-          몇 시까지 도착하고
-          싶으신가요?
-        </Text>
-
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => {
-            blurActiveElement();
-
-            setIsTimePickerVisible(
-              true,
-            );
-          }}
-          style={
-            styles.timeInput
-          }
-        >
-          <Text
-            style={
-              styles.timeInputText
-            }
-          >
-            {formattedTime}
+      <ScrollView
+        automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
+        contentContainerStyle={styles.formScrollContent}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={styles.content}>
+          <Text style={styles.heading}>
+            매일 이용하는 경로를
+            등록해주세요
           </Text>
 
-          <ChevronDownIcon />
-        </Pressable>
-      </View>
+          <Text style={styles.label}>
+            경로 이름을 입력해주세요
+            (선택)
+          </Text>
 
-      <View style={styles.footer}>
-        <Pressable
-          accessibilityRole="button"
-          onPress={onBackPress}
-          style={
-            styles.cancelButton
-          }
-        >
-          <Text
+          <TextInput
+            onChangeText={
+              setRouteName
+            }
+            placeholder="경로 01"
+            placeholderTextColor={
+              colors.gray06
+            }
             style={
-              styles.cancelButtonText
+              styles.textInput
+            }
+            value={routeName}
+            underlineColorAndroid="transparent"
+          />
+
+          <Text
+            style={[
+              styles.label,
+              styles.timeLabel,
+            ]}
+          >
+            몇 시까지 도착하고
+            싶으신가요?
+          </Text>
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              blurActiveElement();
+
+              setIsTimePickerVisible(
+                true,
+              );
+            }}
+            style={
+              styles.timeInput
             }
           >
-            취소
-          </Text>
-        </Pressable>
+            <Text
+              style={
+                styles.timeInputText
+              }
+            >
+              {formattedTime}
+            </Text>
 
-        <Pressable
-          accessibilityRole="button"
-          onPress={
-            handleNextPress
-          }
-          style={
-            styles.nextButton
-          }
-        >
-          <Text
+            <ChevronDownIcon />
+          </Pressable>
+        </View>
+
+        <View style={styles.footer}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={onBackPress}
             style={
-              styles.nextButtonText
+              styles.cancelButton
             }
           >
-            다음
-          </Text>
-        </Pressable>
-      </View>
+            <Text
+              style={
+                styles.cancelButtonText
+              }
+            >
+              취소
+            </Text>
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={
+              handleNextPress
+            }
+            style={
+              styles.nextButton
+            }
+          >
+            <Text
+              style={
+                styles.nextButtonText
+              }
+            >
+              다음
+            </Text>
+          </Pressable>
+        </View>
+      </ScrollView>
 
       {isTimePickerVisible && <TimePickerSheet
         onClose={() => {
@@ -2264,6 +2271,7 @@ export function ScheduleRouteMapStep({
               placeholderTextColor={colors.gray06}
               style={styles.placeSearchInput}
               ref={placeSearchInputRef}
+              underlineColorAndroid="transparent"
               value={placeKeyword}
             />
           </View>
@@ -2555,6 +2563,7 @@ export function ScheduleRouteMapStep({
               style={
                 styles.routeFieldInput
               }
+              underlineColorAndroid="transparent"
               value={
                 getRoutePlaceText(
                   origin,
@@ -2607,6 +2616,7 @@ export function ScheduleRouteMapStep({
               style={
                 styles.routeFieldInput
               }
+              underlineColorAndroid="transparent"
               value={
                 getRoutePlaceText(
                   destination,
@@ -4448,8 +4458,10 @@ const styles =
       color: colors.black,
     },
 
+    formScrollContent: { flexGrow: 1 },
+
     content: {
-      flex: 1,
+      flexGrow: 1,
       paddingTop: 28,
       paddingHorizontal: 20,
     },
@@ -4557,14 +4569,12 @@ const styles =
     },
 
     textInput: {
-      display: "flex",
+      ...singleLineInputStyle,
       width: "100%",
       alignSelf: "stretch",
       height: 54,
       marginTop: 12,
-      padding: 16,
-      alignItems: "center",
-      gap: 10,
+      paddingHorizontal: 16,
       borderWidth: 1,
       borderColor:
         colors.gray04,
@@ -4856,11 +4866,11 @@ const styles =
     },
 
     placeSearchInput: {
+      ...singleLineInputStyle,
       flex: 1,
       minWidth: 0,
       height: "100%",
       marginLeft: 10,
-      paddingVertical: 0,
       fontFamily: "SUIT",
       fontSize: 16,
       fontWeight: "700",
@@ -5043,16 +5053,15 @@ const styles =
     },
 
     routeFieldInput: {
+      ...singleLineInputStyle,
       flex: 1,
       width: "100%",
       minWidth: 0,
       height: "100%",
       paddingHorizontal: 14,
-      paddingVertical: 0,
       fontFamily: "SUIT",
       fontSize: 14,
       fontWeight: "700",
-      lineHeight: 19.6,
       color: colors.gray09,
     },
 

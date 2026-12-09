@@ -21,7 +21,7 @@ test('EAS excludes dev-only sources while retaining runtime assets and installat
   }
   for (const file of ['App.js', 'index.js', 'app.json', 'app.config.js', 'src/screens/HomeScreen.js', 'assets/images/logo_t.svg',
     'public/images/memo.svg', 'google-services.json', 'android/app/google-services.json',
-    'android/app/debug.keystore', 'scripts/patch-naver-map-loaded.cjs', 'package-lock.json', '.env.example']) {
+    'android/app/debug.keystore', 'scripts/patch-naver-map-ios.cjs', 'package-lock.json', '.env.example']) {
     assert.equal(easPolicy.ignores(file), false, file);
   }
 });

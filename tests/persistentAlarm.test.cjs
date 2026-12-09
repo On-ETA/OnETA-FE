@@ -666,6 +666,7 @@ test("iOS background FCM handler triggers OnetaIosAlarm only when persistent ala
   const presented = [];
   let storedMode = "persistent";
   const fcm = loadModule("src/service/fcm.ts", {
+    expo: { isRunningInExpoGo: () => false },
     "react-native": {
       Platform: { OS: "ios" },
       PermissionsAndroid: {},
@@ -874,8 +875,8 @@ test("Android & iOS release configs, native alarm wiring, and 28s iOS alarm WAV 
   assert.equal(eas.build.preview.android.buildType, "apk");
   assert.equal(eas.build.preview.android.env.ORG_GRADLE_PROJECT_reactNativeArchitectures, "armeabi-v7a,arm64-v8a");
   assert.equal(eas.build.production.android.buildType, "app-bundle");
-  assert.equal(eas.build.production.android.env.ORG_GRADLE_PROJECT_reactNativeArchitectures, "armeabi-v7a,arm64-v8a");
-  assert.equal(eas.build.production.ios.image, "macos-sequoia-15.6-xcode-26.2");
+  assert.equal(eas.build.production.android.env.ORG_GRADLE_PROJECT_reactNativeArchitectures, "armeabi-v7a,arm64-v8a,x86,x86_64");
+  assert.equal(eas.build.production.ios.image, "sdk-58");
 
   // Android native insistent alarm + R8 keep rules
   const kt = fs.readFileSync(path.join(ROOT, "android/app/src/main/java/com/oneta/app/OnetaAlarmPackage.kt"), "utf8");

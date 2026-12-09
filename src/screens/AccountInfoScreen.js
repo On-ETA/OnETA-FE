@@ -14,7 +14,7 @@ import { changeNickname } from "../api/mypage/nickname";
 import { getMyPage } from "../api/mypage";
 import { AppScreen, Header, PrimaryButton } from "../components";
 import BackIcon from "../../assets/images/L.svg";
-import { colors, layout, typography } from "../theme";
+import { colors, formInputTypography, layout, singleLineInputStyle, typography } from "../theme";
 
 export function AccountInfoScreen({ onBackPress, onConfirmPress }) {
   const [email, setEmail] = useState(() => readHomeCache(homeCacheKeys.myPage)?.email ?? "");
@@ -198,12 +198,9 @@ const styles = StyleSheet.create({
     paddingBottom: 24,
   },
   input: {
-    display: "flex",
     width: "100%",
     height: 54,
-    padding: 16,
-    alignItems: "center",
-    gap: 10,
+    paddingHorizontal: 16,
     borderWidth: 1,
     borderColor: colors.gray03,
     borderRadius: 8,
@@ -217,7 +214,8 @@ const styles = StyleSheet.create({
         boxShadow: "none",
       },
     }),
-    ...typography.body01Sb,
+    ...formInputTypography,
+    ...singleLineInputStyle,
     fontStyle: "normal",
     letterSpacing: -0.16,
     textAlign: "left",

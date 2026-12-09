@@ -11,7 +11,6 @@ export { LoginScreen } from "./LoginScreen";
 export { NoticeDetailScreen } from "./NoticeDetailScreen";
 export { MyPageScreen } from "./MyPageScreen";
 export { NoticesScreen } from "./NoticesScreen";
-export { NotificationsScreen } from "./NotificationsScreen";
 export { NotificationSettingsScreen } from "./NotificationSettingsScreen";
 export { OnboardingScreen, OnboardingIntroScreen, WelcomeScreen } from "./onboarding";
 export { PrivacyPolicyScreen } from "./PrivacyPolicyScreen";

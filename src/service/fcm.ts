@@ -1,28 +1,18 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import {
-  AuthorizationStatus,
-  deleteToken,
-  getIsHeadless,
-  getMessaging,
-  getToken,
-  hasPermission,
-  isDeviceRegisteredForRemoteMessages,
-  onMessage,
-  onTokenRefresh,
-  onNotificationOpenedApp,
-  getInitialNotification,
-  registerDeviceForRemoteMessages,
-  requestPermission,
-  setBackgroundMessageHandler,
-  type RemoteMessage,
-} from "@react-native-firebase/messaging";
+import type { RemoteMessage } from "@react-native-firebase/messaging";
+import { isRunningInExpoGo } from "expo";
 import { NativeModules, PermissionsAndroid, Platform } from "react-native";
 import { getAccessToken, hydrateAuthTokens } from "../api/auth/tokens";
 import { invalidateNotifications } from "../notifications/events";
 
-export const supportsFcm = true;
+const firebase: typeof import("@react-native-firebase/messaging") | null =
+  isRunningInExpoGo() ? null : require("@react-native-firebase/messaging");
+const noop = () => {};
+
+export const supportsFcm = firebase !== null;
 
 export async function requestNotificationPermission(prompt = true) {
+  if (!firebase) return false;
   if (Platform.OS === "android") {
     if (Number(Platform.Version) < 33) return true;
     const permission = PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS;
@@ -32,50 +22,52 @@ export async function requestNotificationPermission(prompt = true) {
       : false;
   }
 
-  const messaging = getMessaging();
-  let status = await hasPermission(messaging);
-  if (prompt && status === AuthorizationStatus.NOT_DETERMINED) {
-    status = await requestPermission(messaging);
+  const messaging = firebase.getMessaging();
+  let status = await firebase.hasPermission(messaging);
+  if (prompt && status === firebase.AuthorizationStatus.NOT_DETERMINED) {
+    status = await firebase.requestPermission(messaging);
   }
-  return status === AuthorizationStatus.AUTHORIZED ||
-    status === AuthorizationStatus.PROVISIONAL;
+  return status === firebase.AuthorizationStatus.AUTHORIZED ||
+    status === firebase.AuthorizationStatus.PROVISIONAL;
 }
 
 export async function getFcmToken() {
-  const messaging = getMessaging();
-  if (Platform.OS === "ios" && !isDeviceRegisteredForRemoteMessages(messaging)) {
-    await registerDeviceForRemoteMessages(messaging);
+  if (!firebase) return null;
+  const messaging = firebase.getMessaging();
+  if (Platform.OS === "ios" && !firebase.isDeviceRegisteredForRemoteMessages(messaging)) {
+    await firebase.registerDeviceForRemoteMessages(messaging);
   }
-  return getToken(messaging);
+  return firebase.getToken(messaging);
 }
 
-export function deleteFcmToken() {
-  return deleteToken(getMessaging());
+export async function deleteFcmToken() {
+  if (firebase) await firebase.deleteToken(firebase.getMessaging());
 }
 
 export function listenForegroundMessage(callback: (message: RemoteMessage) => void) {
-  return onMessage(getMessaging(), callback);
+  return firebase ? firebase.onMessage(firebase.getMessaging(), callback) : noop;
 }
 
 export function listenTokenRefresh(callback: (token: string) => void) {
-  return onTokenRefresh(getMessaging(), callback);
+  return firebase ? firebase.onTokenRefresh(firebase.getMessaging(), callback) : noop;
 }
 
 export function listenNotificationOpen(callback: (message: RemoteMessage) => void) {
-  return onNotificationOpenedApp(getMessaging(), callback);
+  return firebase ? firebase.onNotificationOpenedApp(firebase.getMessaging(), callback) : noop;
 }
 
-export function getInitialFcmNotification() {
-  return getInitialNotification(getMessaging());
+export async function getInitialFcmNotification() {
+  return firebase ? firebase.getInitialNotification(firebase.getMessaging()) : null;
 }
 
-export function isHeadlessLaunch() {
-  return Platform.OS === "ios" ? getIsHeadless(getMessaging()) : Promise.resolve(false);
+export async function isHeadlessLaunch() {
+  return firebase && Platform.OS === "ios" ? firebase.getIsHeadless(firebase.getMessaging()) : false;
 }
 
 // Registered at the entry point, including Android Headless JS launches.
 export function registerBackgroundFcmHandler() {
-  setBackgroundMessageHandler(getMessaging(), async (message) => {
+  if (!firebase) return;
+  firebase.setBackgroundMessageHandler(firebase.getMessaging(), async (message) => {
     // Do not render UI or fetch the whole inbox while running in the background.
     await AsyncStorage.setItem("oneta.notifications.lastBackgroundReceipt", JSON.stringify({
       messageId: message.messageId ?? null,
@@ -115,7 +107,9 @@ export function registerBackgroundFcmHandler() {
       if (!getAccessToken()) await hydrateAuthTokens();
       await invalidateNotifications(message, { persist: true });
     } catch (error) {
-      console.warn("[FCM] Background notification refresh failed", error?.code ?? error?.name);
+      const name = error instanceof Error ? error.name : undefined;
+      const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+      console.warn("[FCM] Background notification refresh failed", code ?? name);
     }
   });
 }

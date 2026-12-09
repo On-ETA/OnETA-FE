@@ -17,7 +17,6 @@ import {
   MyPageScreen,
   NoticeDetailScreen,
   NoticesScreen,
-  NotificationsScreen,
   NotificationSettingsScreen,
   OnboardingScreen,
   OnboardingIntroScreen,
@@ -178,7 +177,6 @@ function createHomeScreenNavigationProps(navigation) {
     onOpenContact: () => navigateTo(navigation, routes.inquiry),
     onOpenFaqs: () => navigateTo(navigation, routes.faqs),
     onOpenNotices: () => navigateTo(navigation, routes.notices),
-    onOpenNotifications: () => navigateTo(navigation, routes.notifications),
     onOpenNotificationSettings: () => navigateTo(navigation, routes.notificationSettings),
     onOpenPassword: () => navigateTo(navigation, routes.changePassword),
     onOpenPrivacy: () => navigateTo(navigation, routes.privacyPolicy),
@@ -699,20 +697,6 @@ function TermsOfServiceRoute({ navigation }) {
   );
 }
 
-function NotificationsRoute({ navigation, route }) {
-  const isReady = useAuthenticatedRoute(navigation, route);
-
-  if (!isReady) {
-    return null;
-  }
-
-  return (
-    <NotificationsScreen
-      onBackPress={() => goBackOrReset(navigation, routes.myPage)}
-    />
-  );
-}
-
 function NotificationSettingsRoute({ navigation, route }) {
   const isReady = useAuthenticatedRoute(navigation, route);
 
@@ -940,10 +924,6 @@ export default function App() {
           <Stack.Screen
             component={TermsOfServiceRoute}
             name={routes.termsOfService}
-          />
-          <Stack.Screen
-            component={NotificationsRoute}
-            name={routes.notifications}
           />
           <Stack.Screen
             component={NotificationSettingsRoute}

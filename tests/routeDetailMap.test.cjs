@@ -150,6 +150,7 @@ test("NaverMapView renders default pin markers with captions and a blinking glow
     {
       react: view.react,
       "react-native": { Platform: { OS: "android" }, StyleSheet: { create: (v) => v }, Text: "Text", View: "View" },
+      expo: { isRunningInExpoGo: () => false },
       "@mj-studio/react-native-naver-map": {
         NaverMapView: "NativeNaverMapView",
         NaverMapMarkerOverlay: "NativeMarker",

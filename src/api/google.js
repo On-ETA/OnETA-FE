@@ -6,6 +6,7 @@
   백엔드 인증 시작 URL로 브라우저를 이동시켜 진행합니다.
 */
 import { Linking, Platform } from "react-native";
+import { isRunningInExpoGo } from "expo";
 
 import { buildApiUrl, requestJson } from "./client";
 
@@ -69,6 +70,12 @@ export async function exchangeGoogleAuthCode({ code, signal }) {
 }
 
 export async function startGoogleAuth(options) {
+  if (Platform.OS !== "web" && isRunningInExpoGo()) {
+    throw Object.assign(new Error("구글 로그인은 ON-ETA 개발 빌드에서 사용할 수 있어요."), {
+      code: "EXPO_GO_UNSUPPORTED",
+    });
+  }
+
   const authUrl = getGoogleAuthUrl(options);
 
   await Linking.openURL(authUrl);

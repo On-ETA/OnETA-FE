@@ -25,7 +25,7 @@ import HiddenIcon from "../../assets/images/icon_password_hidden.svg";
 import VisibleIcon from "../../assets/images/icon_visible.svg";
 import BackIcon from "../../assets/images/L.svg";
 import { AppScreen, Header, PrimaryButton } from "../components";
-import { colors, layout, typography } from "../theme";
+import { colors, formInputTypography, layout, singleLineInputStyle, typography } from "../theme";
 
 const EMAIL_AUTH_STATUS = {
   idle: "idle",
@@ -584,7 +584,8 @@ const styles = StyleSheet.create({
         boxShadow: "none",
       },
     }),
-    ...typography.body01Sb,
+    ...formInputTypography,
+    ...singleLineInputStyle,
     fontStyle: "normal",
     letterSpacing: -0.16,
     textAlign: "left",

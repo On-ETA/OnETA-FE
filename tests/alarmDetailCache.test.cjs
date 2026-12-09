@@ -120,7 +120,7 @@ function screenFixture({ garage = false, cached = null, detail, fallback } = {})
   const patch = load('src/utils/arrivalNotificationPatch.js', {});
   const api = load('src/screens/home/custom-alarm/CustomAlarmEditScreen.js', {
     react: view.react,
-    'react-native': { View: 'View', Text: 'Text', TextInput: 'TextInput', Pressable: 'Pressable', StyleSheet: { create: value => value }, Alert: { alert: (...args) => alerts.push(args) } },
+    'react-native': { View: 'View', Text: 'Text', TextInput: 'TextInput', Pressable: 'Pressable', Platform: { OS: 'android' }, StyleSheet: { create: value => value }, Alert: { alert: (...args) => alerts.push(args) } },
     '../../../theme': { colors: {}, typography: {} },
     '../../../components/DelayedLoading': { DelayedLoading: 'DelayedLoading' },
     '../../../utils/routeSegments': { normalizeTimelineSegments: value => value },

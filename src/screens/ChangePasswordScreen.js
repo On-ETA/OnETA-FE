@@ -16,7 +16,7 @@ import { AppScreen, Header, PrimaryButton } from "../components";
 import BackIcon from "../../assets/images/L.svg";
 import HiddenIcon from "../../assets/images/icon_password_hidden.svg";
 import VisibleIcon from "../../assets/images/icon_visible.svg";
-import { colors, layout, typography } from "../theme";
+import { colors, formInputTypography, layout, singleLineInputStyle, typography } from "../theme";
 
 export function ChangePasswordScreen({ onBackPress, onConfirmPress }) {
   const { height, width } = useWindowDimensions();
@@ -307,7 +307,8 @@ const styles = StyleSheet.create({
         boxShadow: "none",
       },
     }),
-    ...typography.body01Sb,
+    ...formInputTypography,
+    ...singleLineInputStyle,
     fontStyle: "normal",
     letterSpacing: -0.16,
     textAlign: "left",

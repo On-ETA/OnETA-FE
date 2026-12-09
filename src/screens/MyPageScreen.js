@@ -62,8 +62,6 @@ export function MyPageScreen({
   onBackPress,
   onProfilePress,
   showHeader = true,
-  notificationCount = 0,
-  onOpenNotifications,
   onOpenNotificationSettings,
   onOpenNotices,
   onOpenFaqs,
@@ -241,9 +239,7 @@ export function MyPageScreen({
     <View style={styles.container}>
       {showHeader ? (
         <HomeTopSection
-          notificationCount={notificationCount}
           onBackPress={onBackPress}
-          onBellPress={onOpenNotifications}
           showAddress={false}
           showBackButton
           showTabs={false}

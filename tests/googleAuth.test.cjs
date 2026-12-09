@@ -4,7 +4,7 @@ const vm = require('node:vm');
 const { test } = require('node:test');
 const babel = require('@babel/core');
 
-function fixture(platform = 'web', requestJson = async () => null) {
+function fixture(platform = 'web', requestJson = async () => null, { expoGo = false, openURL = async () => {} } = {}) {
   const exports = {};
   const { code } = babel.transformSync(fs.readFileSync('src/api/google.js', 'utf8'), {
     configFile: false, babelrc: false,
@@ -14,13 +14,21 @@ function fixture(platform = 'web', requestJson = async () => null) {
     exports, URL,
     window: { location: { origin: 'https://frontend.example' } },
     require(name) {
-      if (name === 'react-native') return { Platform: { OS: platform }, Linking: { openURL: async () => {} } };
+      if (name === 'react-native') return { Platform: { OS: platform }, Linking: { openURL } };
+      if (name === 'expo') return { isRunningInExpoGo: () => expoGo };
       if (name === './client') return { buildApiUrl: path => `https://backend.example${path}`, requestJson };
       throw new Error(name);
     },
   });
   return exports;
 }
+
+test('Expo Go does not open a Google OAuth callback for the standalone app', async () => {
+  let opened = false;
+  const api = fixture('ios', undefined, { expoGo: true, openURL: async () => { opened = true; } });
+  await assert.rejects(api.startGoogleAuth(), { code: 'EXPO_GO_UNSUPPORTED' });
+  assert.equal(opened, false);
+});
 
 test('web returns to code exchange callback and native uses the app deep link', () => {
   for (const [platform, redirect] of [

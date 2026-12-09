@@ -212,14 +212,12 @@ function findTransitNotificationById(notifications, notificationId) {
 export function HomeScreen({
   isFocused = true,
   backHandlingEnabled = true,
-  notificationCount = 0,
   initialTab = "home",
   initialHomeTab = "customAlarm",
   initialRouteEdit,
   onCloseRouteEdit,
   onOpenAccountInfo,
   onOpenPassword,
-  onOpenNotifications,
   onOpenNotificationSettings,
   onOpenNotices,
   onOpenFaqs,
@@ -703,7 +701,6 @@ export function HomeScreen({
               isFocused={isFocused}
               onBackPress={() => handleTabPress("home")}
               onProfilePress={onOpenAccountInfo}
-              onOpenNotifications={onOpenNotifications}
               onOpenNotificationSettings={onOpenNotificationSettings}
               onOpenPassword={onOpenPassword}
               onOpenContact={onOpenContact}
@@ -713,7 +710,6 @@ export function HomeScreen({
               onOpenTerms={onOpenTerms}
               onLogoutComplete={onLogoutComplete}
               onWithdrawComplete={onWithdrawComplete}
-              notificationCount={notificationCount}
             />
           ) : activeTab === "home" ? (
             isAddressManagerVisible ? (
@@ -873,10 +869,8 @@ export function HomeScreen({
               <HomeDashboard
                 activeHomeTab={activeHomeTab}
                 addressLabel={dashboardAddressLabel}
-                notificationCount={notificationCount}
                 customAlarmRefreshKey={customAlarmRefreshKey}
                 onAddressPress={handleAddressPress}
-                onBellPress={onOpenNotifications}
                 onGarageDepartureAddPress={handleGarageDepartureAddPress}
                 onHomeTabPress={setActiveHomeTab}
                 activeFirstLastScheduleType={activeFirstLastScheduleType}
@@ -916,9 +910,7 @@ const HomeDashboard = React.memo(function HomeDashboard({
   activeFirstLastScheduleType,
   addressLabel,
   customAlarmRefreshKey,
-  notificationCount,
   onAddressPress,
-  onBellPress,
   onGarageDepartureAddPress,
   onGarageAlarmEditPress,
   onFirstLastScheduleTypeChange,
@@ -937,9 +929,7 @@ const HomeDashboard = React.memo(function HomeDashboard({
       <HomeTopSection
         activeTab={activeHomeTab}
         addressLabel={addressLabel}
-        notificationCount={notificationCount}
         onAddressPress={onAddressPress}
-        onBellPress={onBellPress}
         onMyPagePress={onMyPagePress}
         onTabPress={onHomeTabPress}
         showMyPageButton

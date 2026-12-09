@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -25,7 +26,7 @@ import { getMyDepotNotifications, updateDepotNotification } from "../../../api/n
 import { Header } from "../../../components";
 import { DelayedLoading } from "../../../components/DelayedLoading";
 import { RouteTimeline } from "../../../components/RouteTimeline";
-import { colors, typography } from "../../../theme";
+import { colors, singleLineInputStyle, typography } from "../../../theme";
 import { normalizeTimelineSegments } from "../../../utils/routeSegments";
 import { getArrivalNotificationPatch } from "../../../utils/arrivalNotificationPatch";
 import { isSameData } from "../../../utils/isSameData";
@@ -409,6 +410,7 @@ export function ScheduleAlarmEditScreen({
         </View>
       ) : null}
       <ScrollView
+        automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
         contentContainerStyle={styles.editScrollContent}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
@@ -487,6 +489,7 @@ export function ScheduleAlarmEditScreen({
             placeholder="경로 이름"
             placeholderTextColor={colors.gray06}
             style={styles.nameInput}
+            underlineColorAndroid="transparent"
             value={routeName}
           />
 
@@ -1060,6 +1063,7 @@ const styles = StyleSheet.create({
     color: colors.gray09,
   },
   nameInput: {
+    ...singleLineInputStyle,
     width: "100%",
     alignSelf: "stretch",
     height: 54,

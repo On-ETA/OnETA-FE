@@ -472,6 +472,7 @@ test('the native map passes camera angles both from the gesture and back into th
   const api = load('src/components/NaverMapView.js', {
     react: view.react,
     'react-native': { Platform: { OS: 'android' }, View: 'View', StyleSheet: { create: value => value } },
+    expo: { isRunningInExpoGo: () => false },
     '@mj-studio/react-native-naver-map': { NaverMapView: 'NativeMap' },
     '../theme': { colors: {}, typography: {} },
   });
@@ -940,6 +941,7 @@ test('native preloadNaverMap caches the native map module once across renders', 
     require(name) {
       if (name === 'react') return view.react;
       if (name === 'react-native') return { Platform: { OS: 'android' }, View: 'View', StyleSheet: { create: value => value } };
+      if (name === 'expo') return { isRunningInExpoGo: () => false };
       if (name === '@mj-studio/react-native-naver-map') { requireCount += 1; return nativeModule; }
       if (name === '../config/naverMap') return { NAVER_MAP_CLIENT_ID: 'test', NAVER_MAP_DEFAULT_CENTER: { latitude: 37, longitude: 127 } };
       if (name === '../theme') return { colors: {}, typography: {} };
@@ -950,11 +952,36 @@ test('native preloadNaverMap caches the native map module once across renders', 
   await exports.preloadNaverMap();
   await exports.preloadNaverMap();
   assert.equal(requireCount, 1);
-  const first = exports.NaverMapView({ center: { latitude: 37.5, longitude: 127 } });
-  view.render(first.type, first.props);
+  const onReady = () => {};
+  const first = exports.NaverMapView({ center: { latitude: 37.5, longitude: 127 }, onReady });
+  const nativeMap = view.render(first.type, first.props);
+  assert.equal(nativeMap.props.onMapLoaded, onReady);
   const second = exports.NaverMapView({ center: { latitude: 37.6, longitude: 127.1 } });
   view.render(second.type, second.props);
   assert.equal(requireCount, 1);
+});
+
+test('Expo Go shows a map fallback and dismisses the loading overlay', async () => {
+  const view = renderer();
+  let nativeImports = 0;
+  const map = load('src/components/NaverMapView.js', {
+    react: view.react,
+    'react-native': { Platform: { OS: 'ios' }, View: 'View', Text: 'Text', StyleSheet: { create: value => value } },
+    expo: { isRunningInExpoGo: () => true },
+    '../config/naverMap': { NAVER_MAP_DEFAULT_CENTER: { latitude: 37, longitude: 127 } },
+    '../theme': { colors: {}, typography: {} },
+    get '@mj-studio/react-native-naver-map'() { nativeImports++; return {}; },
+  });
+  await map.preloadNaverMap();
+
+  const errors = [];
+  const fallback = map.NaverMapView({ onError: error => errors.push(error.message) });
+  const tree = view.render(fallback.type, fallback.props);
+  view.flushEffects();
+
+  assert.match(tree.children[0].children[0].children[0], /ON-ETA 개발 빌드/);
+  assert.equal(errors.length, 1);
+  assert.equal(nativeImports, 0);
 });
 
 test('kept-alive map pauses location when hidden and resets search state without reloading map on destination reentry', async () => {
@@ -1846,6 +1873,7 @@ test('NaverMapView forwards logoAlign/logoMargin and map screens lift the Naver 
   const mapApi = load('src/components/NaverMapView.js', {
     react: view.react,
     'react-native': { Platform: { OS: 'android' }, StyleSheet: { create: v => v }, Text: 'Text', View: 'View' },
+    expo: { isRunningInExpoGo: () => false },
     '@mj-studio/react-native-naver-map': {
       NaverMapView: 'NativeNaverMapView',
       NaverMapMarkerOverlay: 'NaverMapMarkerOverlay',

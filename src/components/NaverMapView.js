@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Platform, StyleSheet, Text, View } from "react-native";
+import { isRunningInExpoGo } from "expo";
 
 import {
   NAVER_MAP_CLIENT_ID,
@@ -105,6 +106,7 @@ function loadNaverMapsScript(clientId) {
 
 export function preloadNaverMap() {
   if (Platform.OS !== "web") {
+    if (isRunningInExpoGo()) return Promise.resolve();
     try {
       getNativeNaverMapModule();
     } catch {
@@ -833,8 +835,8 @@ function NativeNaverMap({
       onCameraChanged={onMapPan ? handleCameraChanged : undefined}
       onCameraIdle={handleCameraIdle}
       onTapMap={handleTapMap}
-      // Patched native bridge emits this only after the SDK's first map load.
-      onInitialized={onReady}
+      // Wait for the native SDK's first map load before showing the map as ready.
+      onMapLoaded={onReady}
     >
       {NaverMapPolylineOverlay && normalizedPolylines.map((line) => (
         <NaverMapPolylineOverlay
@@ -922,6 +924,24 @@ function NativeNaverMap({
   );
 }
 
+const EXPO_GO_MAP_MESSAGE = "네이버 지도를 사용하려면 ON-ETA 개발 빌드를 실행해 주세요.";
+
+function ExpoGoMapFallback({ onError, style }) {
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+  useEffect(() => {
+    onErrorRef.current?.(new Error(EXPO_GO_MAP_MESSAGE));
+  }, []);
+
+  return (
+    <View style={[styles.container, style]}>
+      <View style={styles.errorOverlay}>
+        <Text style={styles.fallbackText}>{EXPO_GO_MAP_MESSAGE}</Text>
+      </View>
+    </View>
+  );
+}
+
 export function NaverMapView({
   bearing,
   center,
@@ -964,6 +984,10 @@ export function NaverMapView({
         style={style}
       />
     );
+  }
+
+  if (isRunningInExpoGo()) {
+    return <ExpoGoMapFallback onError={onError} style={style} />;
   }
 
   return (

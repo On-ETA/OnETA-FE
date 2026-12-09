@@ -42,7 +42,6 @@ export const linking = {
       [routes.notices]: "home/mypage/notices",
       [routes.noticeDetail]: "home/mypage/notices/detail",
       [routes.faqs]: "home/mypage/faqs",
-      [routes.notifications]: "home/mypage/notifications",
       [routes.notificationSettings]: "home/mypage/notification-settings",
       [routes.notificationDetail]: "home/notification-detail",
       [routes.privacyPolicy]: "privacy",

@@ -1,6 +1,6 @@
 # FCM 연결
 
-Expo Development Build와 React Native Firebase 26.4의 modular API를 사용합니다.
+Expo Development Build와 React Native Firebase 27의 modular API를 사용합니다.
 HTTP v1 발송과 서비스 계정 인증은 백엔드에서 처리합니다. 웹에서는 FCM 모듈을
 불러오지 않습니다.
 
@@ -15,8 +15,7 @@ HTTP v1 발송과 서비스 계정 인증은 백엔드에서 처리합니다. �
 | `src/api/notifications/fcmApi.ts` | 기존 디바이스 토큰 API에 FCM 토큰 전달 |
 | `src/notifications/deviceTokenRegistration.js` | 같은 세션/토큰 등록 중복 방지 |
 | `src/notifications/PushNotifications.js` | 조작을 막지 않는 포그라운드 배너 |
-| `src/notifications/navigation.js` | 로그인과 네비게이션 준비 후 알림 목록 이동 |
-| `src/screens/NotificationsScreen.js` | 수신/복귀/화면 진입 시 갱신, 당겨서 새로고침, FlatList |
+| `src/notifications/navigation.js` | 로그인과 네비게이션 준비 후 알림에 해당하는 상세 화면 이동 |
 
 ## 등록 흐름
 
@@ -52,17 +51,15 @@ Content-Type: application/json
 
 ## 수신과 화면 반영
 
-- 포그라운드: `onMessage`로 목록 갱신을 알리고, 제목이 있는 메시지는 6초 배너로 표시합니다.
+- 포그라운드: `onMessage`로 알림 유형에 맞는 데이터를 갱신하고, 표시 조건을 충족하면 배너를 띄웁니다.
 - 백그라운드/종료: `setBackgroundMessageHandler`는 AsyncStorage의
   `oneta.notifications.lastBackgroundReceipt`에 메시지 ID와 수신 시각만 기록합니다.
   UI 조작이나 전체 목록 요청은 하지 않습니다. 이 기록은 진단용이며 목록 데이터는 백엔드가 기준입니다.
 - `notification` payload의 백그라운드 시스템 알림 표시는 OS/FCM이 담당합니다.
   별도의 로컬 알림을 만들지 않으므로 중복 표시하지 않습니다.
 - data-only 메시지는 수신 처리 대상이지만 시스템 알림을 자동으로 표시하지 않습니다.
-- 알림 클릭/배너 클릭은 알림 목록으로 이동합니다. 서버 payload의 임의 경로나 URL을 실행하지 않습니다.
-  종료 상태에서 클릭한 경우 네비게이션과 로그인 준비를 기다립니다.
-- 목록은 화면이 보일 때 갱신하며, 연속 수신은 300ms로 모아 요청합니다.
-  갱신 실패 시 기존 목록을 유지하고, 이전 요청이 최신 결과를 덮어쓰지 못하도록 취소합니다.
+- 알림이나 배너를 누르면 알림 유형과 ID에 맞는 상세 화면으로 이동합니다.
+  알림을 찾을 수 없으면 홈으로 이동합니다. 종료 상태에서 누른 경우 네비게이션과 로그인 준비를 기다립니다.
 
 ## 백엔드 HTTP v1 예시
 
@@ -120,7 +117,7 @@ Expo Go에서는 실행할 수 없습니다. `app.json`과 현재 Android Manife
 `POST_NOTIFICATIONS` 권한을 반영했습니다.
 
 iOS는 수신 코드, remote-notification 백그라운드 모드, 개발용 APNs entitlement,
-RNFirebase 26.4의 기본 SPM 방식에 필요한 dynamic frameworks 설정을 추가했습니다.
+RNFirebase 27의 SPM 방식에는 dynamic frameworks 설정이 필요합니다.
 실제 빌드에는 다음 프로젝트 정보가 추가로 필요합니다.
 
 - Firebase iOS 앱과 일치하는 `expo.ios.bundleIdentifier`.
@@ -138,9 +135,9 @@ RNFirebase 26.4의 기본 SPM 방식에 필요한 dynamic frameworks 설정을 �
 
 1. Development Build 실행 후 알림 권한을 허용하고 로그인합니다.
 2. 백엔드 로그에서 디바이스 토큰 등록 성공을 확인합니다.
-3. 백엔드 FCM 테스트 API로 발송해 앱이 열린 상태의 배너와 목록 갱신을 확인합니다.
-4. 앱을 백그라운드로 보낸 후 발송해 시스템 알림과 클릭 시 목록 이동을 확인합니다.
-5. 앱을 종료한 후 발송하고 알림을 클릭해 로그인 후 목록 이동을 확인합니다.
+3. 백엔드 FCM 테스트 API로 발송해 앱이 열린 상태의 배너와 알림 유형별 데이터 갱신을 확인합니다.
+4. 앱을 백그라운드로 보낸 후 발송해 시스템 알림과 알림을 눌렀을 때의 화면 이동을 확인합니다.
+5. 앱을 종료한 후 발송하고 알림을 눌러 로그인 후 해당 알림 화면으로 이동하는지 확인합니다.
 6. 권한 거부/설정에서 재허용, 네트워크 복구, 로그아웃 후 다른 계정 로그인을 확인합니다.
 
 참고: [RNFirebase Messaging](https://rnfirebase.io/messaging/usage),

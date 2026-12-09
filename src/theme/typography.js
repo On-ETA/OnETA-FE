@@ -1,5 +1,14 @@
 export const fontFamily = "SUIT";
 
+// Editable text uses the font's natural line height so the caret and glyphs fit.
+export const formInputTypography = { fontFamily, fontSize: 16, fontWeight: "600" };
+
+export const singleLineInputStyle = {
+  paddingVertical: 0,
+  textAlignVertical: "center",
+  includeFontPadding: true,
+};
+
 export const typography = {
   head03Sb: {
     fontFamily,
@@ -18,9 +27,7 @@ export const typography = {
     letterSpacing: -0.2,
   },
   body01Sb: {
-    fontFamily,
-    fontSize: 16,
-    fontWeight: "600",
+    ...formInputTypography,
     lineHeight: 22.4,
   },
   body01R: {

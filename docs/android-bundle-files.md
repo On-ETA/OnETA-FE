@@ -10,7 +10,7 @@ Metro의 의존성 그래프와 Android 빌드가 별도로 결정합니다. Git
   자격 증명 설정을 사용합니다. production 서명 키를 변경하거나 새로 만들지 않습니다.
 - IDE 설정, 문서, 테스트, 테스트 API 도구, Gradle/Metro 캐시, APK/AAB 결과물도
   EAS 프로젝트 업로드에서 제외합니다. 설치 후 Naver 지도 패치에 필요한
-  `scripts/patch-naver-map-loaded.cjs`와 앱이 참조하는 `public/` 자산은 유지합니다.
+  `scripts/patch-naver-map-ios.cjs`와 앱이 참조하는 `public/` 자산은 유지합니다.
 - Metro와 Android 자산 병합에서도 로컬 자격 증명 파일을 차단합니다.
 - Firebase `google-services.json`은 클라이언트 설정이며, 현재 파일에 서비스 계정
   개인 키는 없습니다. Firebase 빌드 설정은 유지합니다.

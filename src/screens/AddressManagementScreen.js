@@ -7,6 +7,7 @@ import {
   Animated,
   AppState,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -34,7 +35,7 @@ import { NaverMapView, preloadNaverMap } from "../components/NaverMapView";
 import { MapLoadingOverlay } from "../components/MapLoadingOverlay";
 import { reverseGeocode, watchCurrentCoordinate } from "../components/reverseGeocode";
 import { NAVER_MAP_DEFAULT_CENTER } from "../config/naverMap";
-import { colors, typography } from "../theme";
+import { colors, singleLineInputStyle, typography } from "../theme";
 import { getLocationErrorMessage } from "../utils/locationError";
 import {
   flushCachedMapCenter,
@@ -1163,6 +1164,7 @@ function AddressSearchScreen({
               placeholderTextColor={colors.gray06}
               ref={searchInputRef}
               style={styles.mapSearchInput}
+              underlineColorAndroid="transparent"
               value={keyword}
             />
             {hasKeyword ? (
@@ -1406,54 +1408,59 @@ function AddressFormScreen({
   return (
     <View style={styles.screen}>
       <ScreenHeader onBackPress={onBackPress} title={title} />
-      <View style={styles.detailContent}>
-        <View style={styles.selectedAddressHeader}>
-          <View style={styles.selectedAddressTextGroup}>
-            <Text style={styles.selectedAddressName}>{selectedAddress.name}</Text>
-            <Text style={styles.selectedAddressDetail}>
-              {selectedAddress.detail}
-            </Text>
+      <ScrollView
+        automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
+        contentContainerStyle={styles.detailScrollContent}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={styles.detailContent}>
+          <View style={styles.selectedAddressHeader}>
+            <View style={styles.selectedAddressTextGroup}>
+              <Text style={styles.selectedAddressName}>{selectedAddress.name}</Text>
+              <Text style={styles.selectedAddressDetail}>{selectedAddress.detail}</Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              onPress={onChangeAddress}
+              style={styles.changeAddressButton}
+            >
+              <Text style={styles.changeAddressButtonText}>변경</Text>
+            </Pressable>
           </View>
-          <Pressable
-            accessibilityRole="button"
-            onPress={onChangeAddress}
-            style={styles.changeAddressButton}
-          >
-            <Text style={styles.changeAddressButtonText}>변경</Text>
-          </Pressable>
+          <TextInput
+            onChangeText={setAlias}
+            placeholder="주소 01"
+            placeholderTextColor={colors.gray06}
+            style={styles.aliasInput}
+            underlineColorAndroid="transparent"
+            value={alias}
+          />
         </View>
-        <TextInput
-          onChangeText={setAlias}
-          placeholder="주소 01"
-          placeholderTextColor={colors.gray06}
-          style={styles.aliasInput}
-          value={alias}
-        />
-      </View>
-      <View style={styles.detailFooter}>
-        <Pressable
-          accessibilityRole="button"
-          disabled={isSubmitting}
-          onPress={() => onSubmit(alias.trim())}
-          style={[styles.submitButton, isSubmitting && styles.disabledButton]}
-        >
-          <Text style={styles.submitButtonText}>
-            {isSubmitting ? "등록중" : buttonLabel}
-          </Text>
-        </Pressable>
-        {onDelete ? (
+        <View style={styles.detailFooter}>
           <Pressable
             accessibilityRole="button"
-            disabled={isDeleting}
-            onPress={onDelete}
-            style={[styles.deleteButton, isDeleting && styles.disabledButton]}
+            disabled={isSubmitting}
+            onPress={() => onSubmit(alias.trim())}
+            style={[styles.submitButton, isSubmitting && styles.disabledButton]}
           >
-            <Text style={styles.deleteButtonText}>
-              {isDeleting ? "삭제중" : "주소 삭제"}
+            <Text style={styles.submitButtonText}>
+              {isSubmitting ? "등록중" : buttonLabel}
             </Text>
           </Pressable>
-        ) : null}
-      </View>
+          {onDelete ? (
+            <Pressable
+              accessibilityRole="button"
+              disabled={isDeleting}
+              onPress={onDelete}
+              style={[styles.deleteButton, isDeleting && styles.disabledButton]}
+            >
+              <Text style={styles.deleteButtonText}>
+                {isDeleting ? "삭제중" : "주소 삭제"}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </ScrollView>
     </View>
   );
 }
@@ -1737,11 +1744,11 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   mapSearchInput: {
+    ...singleLineInputStyle,
     flex: 1,
     minWidth: 0,
     height: "100%",
     marginLeft: 10,
-    paddingVertical: 0,
     fontFamily: "SUIT",
     fontSize: 15,
     fontWeight: "600",
@@ -1961,7 +1968,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  detailContent: { flex: 1, paddingTop: 30, paddingHorizontal: 20 },
+  detailScrollContent: { flexGrow: 1 },
+  detailContent: { flexGrow: 1, paddingTop: 30, paddingHorizontal: 20 },
   selectedAddressHeader: {
     flexDirection: "row",
     alignItems: "flex-start",
@@ -2001,6 +2009,7 @@ const styles = StyleSheet.create({
     color: colors.gray08,
   },
   aliasInput: {
+    ...singleLineInputStyle,
     width: "100%",
     alignSelf: "stretch",
     height: 68,

@@ -375,9 +375,25 @@ test('ChangePasswordScreen calls onConfirmPress on success and guards duplicate 
   assert.equal(confirmCalls, 1);
 });
 
-test('InquiryScreen blocks empty or whitespace submissions client-side without calling sendInquiry', async () => {
-  const h = createHooks();
-  let apiCalls = 0;
+test('a compact FormTextInput leaves room for a full editable line', () => {
+  const { react } = createHooks();
+  const inputTheme = loadModule('src/theme/typography.js');
+  const { FormTextInput } = loadModule('src/components/FormTextInput.js', {
+    react,
+    'react-native': { TextInput: 'TextInput', StyleSheet: { create: (styles) => styles } },
+    '../theme': { colors: {}, ...inputTheme },
+  });
+
+  const field = FormTextInput({ style: { height: 42 }, value: '한글 gyqp' });
+  const style = Object.assign({}, ...field.props.style);
+  assert.equal(style.paddingVertical, 0);
+  assert.equal(style.paddingHorizontal, 16);
+  assert.equal(style.lineHeight, undefined);
+  assert.equal(style.textAlignVertical, 'center');
+  assert.equal(field.props.value, '한글 gyqp');
+});
+
+function loadInquiryScreen(react, sendInquiry) {
   const native = {
     View: 'View',
     Text: 'Text',
@@ -389,14 +405,36 @@ test('InquiryScreen blocks empty or whitespace submissions client-side without c
     Platform: { OS: 'web' },
     StyleSheet: { create: (v) => v },
   };
-  const { InquiryScreen } = loadModule('src/screens/InquiryScreen.js', {
-    react: h.react,
+  return loadModule('src/screens/InquiryScreen.js', {
+    react,
     'react-native': native,
-    '../api/mypage/inquiry': {
-      sendInquiry: async () => { apiCalls++; },
-    },
+    '../api/mypage/inquiry': { sendInquiry },
     '../components': { AppScreen: 'AppScreen', Header: 'Header', PrimaryButton: 'PrimaryButton' },
-  });
+  }).InquiryScreen;
+}
+
+test('InquiryScreen keeps multiline text when the keyboard shrinks and restores the viewport', () => {
+  const h = createHooks();
+  const InquiryScreen = loadInquiryScreen(h.react, async () => {});
+  const getMessageInput = (tree) => findNode(tree, (node) => node.type === 'TextInput' && node.props.multiline);
+  const getScrollView = (tree) => findNode(tree, (node) => node.type === 'ScrollView');
+  let tree = h.render(InquiryScreen, {});
+  getMessageInput(tree).props.onChangeText('첫 줄\n마지막 줄');
+  getScrollView(tree).props.onLayout({ nativeEvent: { layout: { height: 220 } } });
+
+  tree = h.render(InquiryScreen, {});
+  assert.equal(getMessageInput(tree).props.style[1].height, 188);
+  assert.equal(getMessageInput(tree).props.value, '첫 줄\n마지막 줄');
+  getScrollView(tree).props.onLayout({ nativeEvent: { layout: { height: 650 } } });
+
+  tree = h.render(InquiryScreen, {});
+  assert.equal(getMessageInput(tree).props.style[1].height, 466);
+});
+
+test('InquiryScreen blocks empty or whitespace submissions client-side without calling sendInquiry', async () => {
+  const h = createHooks();
+  let apiCalls = 0;
+  const InquiryScreen = loadInquiryScreen(h.react, async () => { apiCalls++; });
 
   let tree = h.render(InquiryScreen, {});
   await findNode(tree, (n) => n.type === 'PrimaryButton').props.onPress();

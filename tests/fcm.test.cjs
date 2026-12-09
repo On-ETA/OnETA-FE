@@ -8,6 +8,7 @@ const babel = require("@babel/core");
 function load(file, mocks = {}, globals = {}) {
   if (file === "src/service/fcm.ts") {
     mocks = {
+      expo: { isRunningInExpoGo: () => false },
       "../api/auth/tokens": { getAccessToken: () => null, hydrateAuthTokens: async () => {} },
       "../api/notifications/arrival": { getArrivalNotifications: async () => [] },
       "../api/homeCache": { homeCacheKeys: { scheduleNotifications: 'schedules' }, removeHomeCache() {}, writeHomeCacheAsync: async () => {} },
@@ -32,6 +33,20 @@ function load(file, mocks = {}, globals = {}) {
   }, { filename });
   return exports;
 }
+
+test("Expo Go skips Firebase native initialization and still starts on iOS", async () => {
+  const fcm = load("src/service/fcm.ts", {
+    expo: { isRunningInExpoGo: () => true },
+    "react-native": { Platform: { OS: "ios" } },
+    "@react-native-async-storage/async-storage": {},
+  });
+
+  assert.equal(fcm.supportsFcm, false);
+  assert.equal(await fcm.isHeadlessLaunch(), false);
+  assert.equal(await fcm.requestNotificationPermission(), false);
+  assert.equal(await fcm.getFcmToken(), null);
+  assert.doesNotThrow(() => fcm.registerBackgroundFcmHandler());
+});
 
 function deferred() {
   let resolve, reject;
