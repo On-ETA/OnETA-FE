@@ -30,6 +30,7 @@
       "googleServicesFile": "./google-services.json"
     },
     "ios": {
+      "icon": "./icon.png",
       "bundleIdentifier": "com.oneta.app",
       "googleServicesFile": "./GoogleService-Info.plist",
       "supportsTablet": false,
